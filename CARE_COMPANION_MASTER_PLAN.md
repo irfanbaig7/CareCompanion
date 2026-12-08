@@ -69,7 +69,7 @@ AI assistant UX: conversation list, text input, streaming/status events, source 
 |---|---|
 | Frontend | Next.js App Router, React, TypeScript strict, Tailwind CSS, Lucide, TanStack Query, React Hook Form, Zod |
 | Backend | Python, FastAPI, Pydantic, SQLAlchemy, Alembic, psycopg |
-| Database | Neon Free PostgreSQL + pgvector with separate test and demo projects |
+| Database | Neon Free PostgreSQL + pgvector with isolated test and demo databases on separate branches or projects |
 | Auth | Argon2id password hashing, signed short-lived JWT access tokens, rotated opaque refresh tokens stored hashed, HttpOnly cookies |
 | Cache/rate limiting | Upstash Free Redis over certificate-verified TLS |
 | AI | Gemini Flash-class model via configurable provider, LangChain adapter, LangGraph orchestration and PostgreSQL checkpointer |
@@ -336,7 +336,7 @@ Keep the scope controlled: one fictional hospital, no real EHR integration, paym
 
 ## 17. Cloud-first setup and free deployment
 
-Document exact provider dashboard steps, environment variables, credential sources and verification commands in `docs/CLOUD_SETUP.md`. Use native Vercel and Render builds, separate Neon Free projects for the demo and tests, and native Upstash Redis with verified TLS. Apply Alembic migrations through manual GitHub Actions jobs using direct, environment-scoped Neon connection strings. Connect the running API with a separate pooled runtime DSN. Keep automatic pull-request checks credential-free. Do not install or run Docker, local databases, Redis, or model runtimes for this project. Node and Python may run lightweight, credential-free checks on the developer machine when cloud checks are unavailable.
+Document exact provider dashboard steps, environment variables, credential sources and verification commands in `docs/CLOUD_SETUP.md`. Use native Vercel and Render builds, isolated demo and test Neon databases on separate Free branches or projects, and native Upstash Redis with verified TLS. Apply Alembic migrations through manual GitHub Actions jobs using direct, environment-scoped Neon connection strings. Connect the running API with a separate pooled runtime DSN. Keep automatic pull-request checks credential-free. Do not install or run Docker, local databases, Redis, or model runtimes for this project. Node and Python may run lightweight, credential-free checks on the developer machine when cloud checks are unavailable.
 
 Use GitHub Actions and real cloud dependencies for development verification. After all development phases are complete and the user explicitly approves deployment, deploy the application and run the hosted web/API smoke checks. Until then, keep Vercel and Render application setup instructions as release preparation.
 

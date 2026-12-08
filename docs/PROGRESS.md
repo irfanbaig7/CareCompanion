@@ -1,8 +1,8 @@
 # Progress
 
-## Phase 1 — Cloud-first foundation (in progress)
+## Phase 1 — Cloud-first foundation (complete)
 
-The cloud-first repository configuration and credential-free checks are complete. Phase 1 remains open until both cloud migrations and the live database integration test pass in GitHub Actions. Application deployment requires completion of the entire project and explicit user approval.
+Phase 1 passed GitHub Actions CI and live cloud verification on December 8, 2026. Application deployment and public URL smoke checks remain gated on completion of the entire project and explicit user approval.
 
 - Removed the Compose file and generated local-only `.env`. Canceled the WSL installation attempt and Docker installer download, deleted the partial download and cleared the generated Next.js build output after verification. Stopped the project web and API previews. No project Docker, PostgreSQL or Redis service had started. The pre-existing Windows PostgreSQL service remains running.
 - Added the Render Free native Python Blueprint and Vercel setup. The API uses verified TLS for Neon and Upstash. The web shell reports the hosted API status and has no loopback fallback.
@@ -11,12 +11,14 @@ The cloud-first repository configuration and credential-free checks are complete
 
 | Check on December 8, 2026 | Result |
 | --- | --- |
-| Web | `npm run lint`, `npm run typecheck`, and production `npm run build` passed. No preview server started. |
-| API | Ruff lint and format, mypy, and Python compilation passed. Pytest reported 6 passing unit tests and 1 skipped hosted integration test. |
-| Migration | `alembic upgrade head --sql` passed without credentials. `alembic current --check-heads` is available in the locked Alembic version. No cloud DB was migrated. |
-| Config | GitHub workflow YAML and Render Blueprint YAML parsed. Verified the manual main-branch guards, separated GitHub environments, Free instance type and secret placeholders. |
+| Web/API CI | [CI on `a1408bb`](https://github.com/irfanbaig7/CareCompanion/actions/runs/48008535149) passed web lint, typecheck and build, and API lint, typecheck, compilation, offline migration and seven unit tests. |
+| Cloud test database and Redis | [`verify-test`](https://github.com/irfanbaig7/CareCompanion/actions/runs/48008577577) ran `alembic upgrade head`, verified `0001_enable_vector` with `alembic current --check-heads`, and passed one live integration test. The test asserted `/health/ready` returned HTTP `200` with both the Neon PostgreSQL/pgvector and Upstash Redis checks true. |
+| Cloud demo database | [`migrate-demo`](https://github.com/irfanbaig7/CareCompanion/actions/runs/48008742574) ran `alembic upgrade head` and verified `0001_enable_vector` as the current head on the separate demo database. |
+| Deploy controls | Render Git auto-deploy is off in the Blueprint. Vercel Git deployment is disabled for `apps/web`. Phase 1 used GitHub Actions and cloud database connections. |
 
-The Neon production/test branches and Upstash Redis have been created. Phase 1 was published to `main` in `4939937`, and [credential-free GitHub CI passed](https://github.com/irfanbaig7/CareCompanion/actions/runs/47996152872). The `carecompanion-test` and `carecompanion-demo` GitHub environments are configured for `main` only, and all required secret names were verified. The [first `verify-test` job](https://github.com/irfanbaig7/CareCompanion/actions/runs/48007965574) failed on PostgreSQL certificate verification before applying the migration. The API now supplies the system CA bundle found by Python to libpq while continuing to require certificate and hostname verification. The demo migration follows only after the test passes.
+The `carecompanion-test` and `carecompanion-demo` GitHub environments are configured for `main` only. The [first `verify-test` job](https://github.com/irfanbaig7/CareCompanion/actions/runs/48007965574) failed on PostgreSQL certificate verification before applying the migration. The passing retry supplies libpq with Python's trusted system CA bundle and retains full certificate and hostname verification. No additional credentials were required. No application deployment, local infrastructure startup, or paid plan activation was performed.
+
+Next development phase after user instruction: **Phase 2 — Auth**, covering users and sessions, registration/login/refresh/logout, and role access. Hosted deployment is a separate, later approval gate.
 
 ## Phase 1 history — Superseded local foundation
 
