@@ -17,7 +17,9 @@ Verified on December 8, 2026, at revision `a7e7601`.
 
 The [first run](https://github.com/irfanbaig7/CareCompanion/actions/runs/48018712223) passed the cloud API and both new browser tests. One existing signup assertion timed out during the initial dashboard navigation. Increasing the browser assertion timeout from five to fifteen seconds resolved that test on the full retry.
 
-Live Gemini verification requires the Free-tier `GEMINI_API_KEY` in the `carecompanion-test` GitHub environment. The workflow and credential location are documented in [CLOUD_SETUP.md](CLOUD_SETUP.md).
+The [live Gemini smoke test](https://github.com/irfanbaig7/CareCompanion/actions/runs/48024294349/job/147332933107) passed with a fictional scheduling prompt and verified function calling through `gemini-3.1-flash-lite`. The workflow and credential location are documented in [CLOUD_SETUP.md](CLOUD_SETUP.md).
+
+The local preview runs Next.js and FastAPI on loopback with cloud services. Readiness confirmed Neon PostgreSQL with pgvector and Upstash Redis. The locally configured Gemini key passed the same smoke test. A synthetic cohort was seeded on the isolated test database, and sign-in, the dashboard, scoped hospital data, and sign-out were verified for all four roles.
 
 Next development phase after verification and user instruction is **Phase 7 — Policy retrieval and cited answers**.
 
