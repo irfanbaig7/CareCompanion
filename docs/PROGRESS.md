@@ -1,10 +1,22 @@
 # Progress
 
-## Phase 2 — Authentication, sessions, and role-based access (in progress)
+## Phase 2 — Authentication, sessions, and role-based access (complete)
+
+Verified on December 8, 2026, at code revision `21d1728`. Application deployment remains gated on completion of the project and explicit approval.
 
 - Added users, rotating sessions and authentication audit logs in migration `0002_auth`. Implemented Argon2id, short-lived JWTs, Secure HttpOnly cookies, CSRF protection, and Upstash login throttling.
 - Implemented patient-only public registration, sign-in and sign-out, session recovery, protected role dashboards, admin-only doctor/staff provisioning, and operator-controlled synthetic account seeds.
 - Extended the `verify-test` workflow for live API checks and Chromium browser tests against the isolated Neon database and existing Upstash instance. Application deployment and demo migrations remain untouched during this test phase.
+
+| Check | Result |
+| --- | --- |
+| [GitHub CI](https://github.com/irfanbaig7/CareCompanion/actions/runs/48011452085) | API and web jobs passed, including lint, type checking, the Next.js build, offline Alembic SQL, and seven API unit tests. |
+| [Cloud migration and integration](https://github.com/irfanbaig7/CareCompanion/actions/runs/48011497532) | The isolated test database reached `0002_auth`. Seven integration tests passed, covering the Phase 1 health check plus credential validation, duplicate signup, CSRF, Redis throttling, session expiry/rotation/revocation, auditing, role restrictions and controlled provisioning. |
+| [Cloud browser tests](https://github.com/irfanbaig7/CareCompanion/actions/runs/48011497532/job/147290267938) | Seeded all four fictional roles and passed five Chromium tests for registration, sign-in, session recovery, sign-out and role-based redirect behavior. |
+
+The GitHub runner generated test signing and seed secrets. Phase 2 required no additional credentials and no paid plans. The demo database was left at its Phase 1 schema. The Phase 2 migration and persistent account provisioning for that database are later release steps.
+
+Next phase after user instruction: **Phase 3 — UI/UX shell and shared components**.
 
 ## Phase 1 — Cloud-first foundation (complete)
 
