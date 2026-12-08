@@ -7,7 +7,15 @@
 - Phase 5 adds persistent conversation history, a bounded Gemini integration, a run API with progress and message streaming, and a patient chat UI. CI uses an explicitly labeled test provider.
 - Phase 6 adds doctor, slot, and appointment lookup tools and booking, rescheduling, and cancellation proposals. The appointment changes after the signed-in patient confirms a current proposal. Execution uses the same authorization and booking rules as the portal.
 
-The [first GitHub CI run](https://github.com/irfanbaig7/CareCompanion/actions/runs/48018677066) passed. The [first cloud run](https://github.com/irfanbaig7/CareCompanion/actions/runs/48018712223) reached migration `0004_assistant`, passed nine API integration tests and passed both new portal browser tests. One existing signup browser assertion timed out while waiting for the dashboard redirect. The browser assertion budget was increased for the hosted runner. A full rerun is pending.
+Verified on December 8, 2026, at revision `a7e7601`.
+
+| Check | Result |
+| --- | --- |
+| [GitHub CI](https://github.com/irfanbaig7/CareCompanion/actions/runs/48019873256) | Passed API and web lint, type checks, offline migration SQL, eight unit tests, and the Next.js build. |
+| [Cloud migrations and API integration](https://github.com/irfanbaig7/CareCompanion/actions/runs/48019904219) | The isolated Neon test database reached `0004_assistant`. Nine integration tests passed, including pgvector and Upstash readiness, auth, concurrent booking, record scoping, billing, tickets, and approval expiry and replay. |
+| [Chromium browser suite](https://github.com/irfanbaig7/CareCompanion/actions/runs/48019904219/job/147318143749) | Seven tests passed, including the four role redirects, registration and session renewal, mobile booking, and an assistant proposal that writes an appointment only after confirmation. |
+
+The [first run](https://github.com/irfanbaig7/CareCompanion/actions/runs/48018712223) passed the cloud API and both new browser tests. One existing signup assertion timed out during the initial dashboard navigation. Increasing the browser assertion timeout from five to fifteen seconds resolved that test on the full retry.
 
 Live Gemini verification requires the Free-tier `GEMINI_API_KEY` in the `carecompanion-test` GitHub environment. The workflow and credential location are documented in [CLOUD_SETUP.md](CLOUD_SETUP.md).
 
