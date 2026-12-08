@@ -1,0 +1,68 @@
+name: Cloud database
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Cloud database operation
+        type: choice
+        required: true
+        options:
+          - verify-test
+          - migrate-demo
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-database-${{ inputs.operation }}
+  cancel-in-progress: false
+
+jobs:
+  verify-test:
+    if: github.ref == 'refs/heads/main' && inputs.operation == 'verify-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: carecompanion-test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: python -m pip install uv==0.13.13
+      - run: uv sync --locked --project apps/api
+      - name: Migrate the test database and verify readiness
+        working-directory: apps/api
+        env:
+          APP_ENV: test
+          DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
+          REDIS_URL: ${{ secrets.TEST_REDIS_URL }}
+          RUN_INTEGRATION: "1"
+        run: |
+          : "${DATABASE_URL:?Set TEST_DATABASE_URL in the carecompanion-test environment.}"
+          : "${REDIS_URL:?Set TEST_REDIS_URL in the carecompanion-test environment.}"
+          uv run --locked alembic upgrade head
+          uv run --locked alembic current --check-heads
+          uv run --locked pytest -m integration
+
+  migrate-demo:
+    if: github.ref == 'refs/heads/main' && inputs.operation == 'migrate-demo'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: carecompanion-demo
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: python -m pip install uv==0.13.13
+      - run: uv sync --locked --no-dev --project apps/api
+      - name: Migrate and check the demo database
+        working-directory: apps/api
+        env:
+          APP_ENV: demo
+          DATABASE_URL: ${{ secrets.DEMO_MIGRATION_DATABASE_URL }}
+        run: |
+          : "${DATABASE_URL:?Set DEMO_MIGRATION_DATABASE_URL in the carecompanion-demo environment.}"
+          uv run --locked --no-dev alembic upgrade head
+          uv run --locked --no-dev alembic current --check-heads

@@ -1,0 +1,13 @@
+{
+  "name": "carecompanion",
+  "private": true,
+  "workspaces": ["apps/web"],
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "dev": "npm run dev --workspace @carecompanion/web",
+    "lint": "npm run lint --workspace @carecompanion/web",
+    "typecheck": "npm run typecheck --workspace @carecompanion/web",
+    "build": "npm run build --workspace @carecompanion/web",
+    "start": "npm run start --workspace @carecompanion/web"
+  }
+}

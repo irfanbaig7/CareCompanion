@@ -1,0 +1,27 @@
+# Local configuration and runtime data
+.env
+.env.*
+!.env.example
+!.env.test.example
+/.cache/
+/.tools/
+/.local/
+
+# Node and Next.js
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+playwright-report/
+test-results/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+pytest-cache-files-*/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/

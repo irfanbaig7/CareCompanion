@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: carecompanion-api
+    runtime: python
+    plan: free
+    rootDir: apps/api
+    buildCommand: python -m pip install uv==0.13.13 && uv sync --locked --no-dev
+    startCommand: uv run --locked --no-dev uvicorn app.main:app --host 0.0.0.0 --port "$PORT"
+    healthCheckPath: /health/live
+    autoDeployTrigger: "off"
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.14.2"
+      - key: APP_ENV
+        value: demo
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
