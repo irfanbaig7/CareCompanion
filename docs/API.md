@@ -23,3 +23,11 @@ The Vercel page requests readiness from its Next.js server using the server-only
 | `POST /api/v1/admin/users` | Requires an active admin session. Accepts the registration fields plus `role` set to `doctor` or `staff`. Creating administrators requires the controlled seed operation. |
 
 The browser uses Next.js `/api/auth/{operation}` for the allowlisted authentication routes. The client first requests the CSRF challenge and echoes it in `X-CSRF-Token` on each mutation. The API checks the signed cookie, header, and exact `Origin` against `WEB_ORIGIN`. Browser cookies are Secure, HttpOnly, host-only, and SameSite Lax. API responses include `X-Request-ID` and authenticated data uses `Cache-Control: no-store`. Errors have `code`, `message`, `request_id` and optional safe field details. Credentials and tokens are never returned in validation errors or audit rows.
+
+## Hospital operations
+
+The `/api/v1` routes cover departments, doctors and availability, patient profiles and care assignments, appointments, bills, and tickets. The backend applies scope from the active role and authenticated account. Appointment mutations require an `Idempotency-Key` header. Updating an existing appointment requires its current version. A booked slot or stale version returns `409`.
+
+## Care assistant
+
+`POST /api/v1/conversations/{id}/runs` starts a run for the signed-in patient. Poll `GET /api/v1/runs/{id}` or follow `GET /api/v1/runs/{id}/events` for progress and results. Conversations, runs and proposals are accessible only to their owner. To confirm a proposed appointment action, post the proposal's current version and payload hash to `/api/v1/approvals/{id}/approve`. The API checks ownership and expiry, then executes the action through the hospital service. Subsequent approvals return the existing outcome.

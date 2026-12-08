@@ -1,0 +1,344 @@
+"use client";
+
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+
+import { Empty, Failure, Field, Loading, Pagination, Panel, Status, controlClass, primaryClass, secondaryClass } from "../../components/workspace/WorkspaceUI";
+import type { UserView } from "../../lib/auth-shared";
+import { workspaceRequest, type Page } from "../../lib/workspace-client";
+
+export type HospitalSection = "patients" | "doctors" | "appointments" | "schedule" | "billing" | "support" | "administration";
+type Patient = { id: string; patient_number: string; display_name: string; email: string; date_of_birth: string | null; contact: string | null };
+type Doctor = { id: string; department_id: string; display_name: string; department: string; specialty: string; active: boolean };
+type Slot = { id: string; starts_at: string; ends_at: string; active: boolean };
+type Appointment = { id: string; doctor_id: string; doctor_name: string; patient_name: string; starts_at: string; status: string; version: number };
+type Bill = { id: string; bill_number: string; status: string; total: string; items: { id: string; description: string; quantity: number; unit_amount: string }[] };
+type Ticket = { id: string; subject: string; description: string; category: string; status: string; priority: string; assigned_to: string | null; events?: { id: string; event_type: string; note: string; created_at: string }[] };
+type Department = { id: string; name: string; active: boolean };
+type Account = { id: string; display_name: string; role: string; active: boolean };
+
+const dateTime = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+const message = (error: unknown) => error instanceof Error ? error.message : "The request failed.";
+const value = (form: FormData, name: string) => String(form.get(name) ?? "");
+const blankToNull = (form: FormData, name: string) => value(form, name).trim() || null;
+const today = () => new Date().toISOString().slice(0, 10);
+
+function useRemote<T>(path: string, version = 0) {
+  const key = `${path}:${version}`;
+  const [snapshot, setSnapshot] = useState<{ key: string; data?: T; error?: string }>();
+  useEffect(() => {
+    if (!path) return;
+    const controller = new AbortController();
+    workspaceRequest<T>("hospital", path, { signal: controller.signal }).then((data) => {
+      if (!controller.signal.aborted) setSnapshot({ key, data });
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setSnapshot({ key, error: message(error) });
+    });
+    return () => controller.abort();
+  }, [path, key]);
+  return snapshot?.key === key ? snapshot : undefined;
+}
+
+function Results<T>({ path, version, empty, children }: {
+  path: string; version: number; empty: string; children: (rows: T[]) => ReactNode;
+}) {
+  const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
+  const state = useRemote<Page<T>>(`${path}${path.includes("?") ? "&" : "?"}page=${page}&limit=12`, version + retry);
+  if (!state) return <Loading />;
+  if (state.error) return <Failure message={state.error} retry={() => setRetry((n) => n + 1)} />;
+  if (!state.data) return <Failure message="The response was unavailable." />;
+  return <>{state.data.items.length ? children(state.data.items) : <Empty>{empty}</Empty>}
+    <Pagination page={page} limit={state.data.limit} total={state.data.total} change={setPage} /></>;
+}
+
+function ActionForm({ submit, label, children, done, reset = true }: {
+  submit: (data: FormData) => Promise<unknown>; label: string; children?: ReactNode; done: () => void; reset?: boolean;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState(false);
+  async function handle(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const form = event.currentTarget;
+    setSaving(true);
+    setSuccess(false);
+    setError("");
+    try {
+      await submit(new FormData(form));
+      if (reset) form.reset();
+      setSuccess(true);
+      done();
+    } catch (failure) {
+      setError(message(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <form onSubmit={handle} className="grid gap-3" aria-busy={saving}>
+    {children}
+    {error && <Failure message={error} />}
+    {success && <p role="status" className="text-sm text-teal-900">Saved.</p>}
+    <button type="submit" className={`${primaryClass} w-fit`} disabled={saving}>{saving ? "Saving…" : label}</button>
+  </form>;
+}
+
+function Pick<T extends { id: string }>({ name, path, label, display, version = 0 }: {
+  name: string; path: string; label: string; display: (row: T) => string; version?: number;
+}) {
+  const values = useRemote<Page<T>>(`${path}?limit=50`, version);
+  return <Field label={label}>
+    <select className={controlClass} name={name} required disabled={!values?.data?.items.length}>
+      <option value="">{values?.error ?? (values?.data ? `Select ${label.toLowerCase()}` : "Loading…")}</option>
+      {values?.data?.items.map((row) => <option value={row.id} key={row.id}>{display(row)}</option>)}
+    </select>
+    {values?.data && !values.data.items.length && <span className="text-xs text-stone-600">No options available.</span>}
+  </Field>;
+}
+
+const patientPick = (version: number) => <Pick<Patient> name="patient_id" path="patients" label="Patient" display={(p) => p.display_name} version={version} />;
+const personFields = <>
+  <Field label="Name"><input className={controlClass} name="display_name" required maxLength={100} /></Field>
+  <Field label="Email"><input className={controlClass} name="email" type="email" required /></Field>
+  <Field label="Temporary password"><input className={controlClass} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></Field>
+</>;
+const person = (form: FormData) => ({ display_name: value(form, "display_name"), email: value(form, "email"), password: value(form, "password") });
+const mutation = (path: string, data?: unknown, method: "POST" | "PATCH" | "DELETE" = "POST") => workspaceRequest("hospital", path, { method, data, idempotencyKey: crypto.randomUUID() });
+
+function Profile({ version, refresh }: { version: number; refresh: () => void }) {
+  const [maxDate] = useState(today);
+  const state = useRemote<Patient>("patients/me", version);
+  if (!state) return <Loading />;
+  if (!state.data) return <Failure message={state.error ?? "The profile couldn’t be loaded."} retry={refresh} />;
+  const patient = state.data;
+  return <Panel title={patient.display_name}>
+    <p className="mb-5 text-sm text-stone-600">Patient {patient.patient_number} · {patient.email}</p>
+    <ActionForm label="Save profile" done={refresh} reset={false} submit={(form) => mutation("patients/me", { contact: blankToNull(form, "contact"), date_of_birth: blankToNull(form, "date_of_birth") }, "PATCH")}>
+      <Field label="Fictional contact number"><input name="contact" defaultValue={patient.contact ?? ""} className={controlClass} maxLength={32} /></Field>
+      <Field label="Fictional birth date"><input name="date_of_birth" defaultValue={patient.date_of_birth ?? ""} className={controlClass} type="date" max={maxDate} /></Field>
+    </ActionForm>
+  </Panel>;
+}
+
+function Patients({ user, version, refresh }: { user: UserView; version: number; refresh: () => void }) {
+  if (user.role === "patient") return <Profile version={version} refresh={refresh} />;
+  return <div className="grid gap-5 lg:grid-cols-[1fr_minmax(0,22rem)]">
+    <Panel title={user.role === "doctor" ? "Assigned patients" : "Patient directory"}>
+      <Results<Patient> path={user.role === "doctor" ? "doctor/patients" : "patients"} version={version} empty="No patients are available in your scope.">
+        {(rows) => <ul className="divide-y divide-stone-100">{rows.map((row) => <li key={row.id} className="grid gap-1 py-3">
+          <p className="font-medium">{row.display_name}</p><p className="break-all text-sm text-stone-600">{row.patient_number} · {row.email}</p>
+          {row.contact && <p className="text-sm text-stone-600">{row.contact}</p>}
+        </li>)}</ul>}
+      </Results>
+    </Panel>
+    {user.role === "staff" && <div className="space-y-5">
+      <Panel title="Register a fictional patient"><ActionForm label="Register patient" done={refresh} submit={(form) => mutation("patients", person(form))}>{personFields}</ActionForm></Panel>
+      <Panel title="Assign care"><ActionForm label="Assign doctor" done={refresh} submit={(form) => mutation("admin/care-assignments", {
+        patient_id: value(form, "patient_id"), doctor_id: value(form, "doctor_id"), active: true,
+      })}>{patientPick(version)}<Pick<Doctor> name="doctor_id" path="doctors" label="Doctor" display={(doctor) => doctor.display_name} /></ActionForm></Panel>
+    </div>}
+  </div>;
+}
+
+function BookSlot({ doctorId, user, version, refresh, appointment }: { doctorId: string; user: UserView; version: number; refresh: () => void; appointment?: Appointment }) {
+  return <ActionForm label={appointment ? "Confirm reschedule" : "Book appointment"} done={refresh} submit={(form) => {
+    const slot_id = value(form, "slot_id");
+    if (appointment) return mutation(`appointments/${appointment.id}/reschedule`, { slot_id, version: appointment.version });
+    return mutation("appointments", { slot_id, patient_id: blankToNull(form, "patient_id"), reason: blankToNull(form, "reason") });
+  }}>
+    <Pick<Slot> name="slot_id" path={`doctors/${doctorId}/slots`} label="Available time" display={(slot) => dateTime(slot.starts_at)} version={version} />
+    {user.role === "staff" && !appointment && patientPick(version)}
+    {!appointment && <Field label="Scheduling note (optional)"><input className={controlClass} name="reason" maxLength={240} /></Field>}
+  </ActionForm>;
+}
+
+function Doctors({ user, version, refresh }: { user: UserView; version: number; refresh: () => void }) {
+  const [department, setDepartment] = useState("");
+  const choices = useRemote<Page<Department>>("departments?limit=50", version);
+  return <div className="grid gap-4">
+    <Field label="Filter by department"><select className={`${controlClass} max-w-sm`} value={department} onChange={(event) => setDepartment(event.target.value)}>
+      <option value="">All departments</option>
+      {choices?.data?.items.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+    </select></Field>
+    <Results<Doctor> key={department} path={department ? `doctors?department_id=${department}` : "doctors"} version={version} empty="No doctors match this directory view.">
+    {(rows) => <div className="grid gap-4 lg:grid-cols-2">{rows.map((doctor) => <Panel key={doctor.id} title={doctor.display_name}>
+      <p className="mb-4 text-sm text-stone-600">{doctor.specialty} · {doctor.department}</p>
+      {user.role === "patient" || user.role === "staff" ? <details>
+        <summary className="mb-3 cursor-pointer font-semibold text-teal-900">View and book availability</summary>
+        <BookSlot doctorId={doctor.id} user={user} version={version} refresh={refresh} />
+      </details> : <Status value={doctor.active ? "active" : "inactive"} />}
+    </Panel>)}</div>}
+    </Results>
+  </div>;
+}
+
+function Reschedule({ item, user, version, refresh }: { item: Appointment; user: UserView; version: number; refresh: () => void }) {
+  const [selected, setSelected] = useState(item.doctor_id);
+  const options = useRemote<Page<Doctor>>("doctors?limit=50", version);
+  return <details className="space-y-3"><summary className="cursor-pointer font-semibold text-teal-900">Reschedule</summary>
+    <Field label="Doctor"><select className={controlClass} value={selected} onChange={(event) => setSelected(event.target.value)}>
+      <option value={item.doctor_id}>{item.doctor_name}</option>
+      {options?.data?.items.filter((doctor) => doctor.id !== item.doctor_id).map((doctor) => <option key={doctor.id} value={doctor.id}>{doctor.display_name}</option>)}
+    </select></Field>
+    <BookSlot key={selected} doctorId={selected} user={user} version={version} refresh={refresh} appointment={item} />
+  </details>;
+}
+
+function Appointments({ user, version, refresh }: { user: UserView; version: number; refresh: () => void }) {
+  const [now] = useState(() => Date.now());
+  return <Panel title="Appointment records"><Results<Appointment> path="appointments" version={version} empty="No appointments in your scope.">
+    {(rows) => <ul className="divide-y divide-stone-100">{rows.map((item) => {
+      const future = Date.parse(item.starts_at) > now;
+      return <li key={item.id} className="grid gap-3 py-4">
+        <div className="flex flex-wrap justify-between gap-3"><div>
+          <p className="font-semibold">{user.role === "patient" ? item.doctor_name : item.patient_name}</p>
+          <p className="text-sm text-stone-600">{dateTime(item.starts_at)}{user.role === "staff" ? ` · ${item.doctor_name}` : ""}</p>
+        </div><Status value={item.status} /></div>
+        {item.status === "confirmed" && future && user.role !== "doctor" && <div className="flex flex-wrap items-start gap-5">
+          <Reschedule item={item} user={user} version={version} refresh={refresh} />
+          <details><summary className="cursor-pointer text-sm font-semibold text-red-800">Cancel appointment</summary>
+            <ActionForm label="Confirm cancellation" done={refresh} submit={() => mutation(`appointments/${item.id}/cancel`, { version: item.version })} />
+          </details>
+        </div>}
+        {item.status === "confirmed" && !future && user.role !== "patient" && <div className="flex flex-wrap gap-2">
+          <ActionForm label="Complete" done={refresh} submit={() => mutation(`appointments/${item.id}/complete`, { version: item.version })} />
+          <ActionForm label="Mark no-show" done={refresh} submit={() => mutation(`appointments/${item.id}/no-show`, { version: item.version })} />
+        </div>}
+      </li>;
+    })}</ul>}
+  </Results></Panel>;
+}
+
+function Schedule({ version, refresh }: { version: number; refresh: () => void }) {
+  const interval = (form: FormData) => ({ starts_at: new Date(value(form, "starts_at")).toISOString(), ends_at: new Date(value(form, "ends_at")).toISOString() });
+  const localTime = (date: string) => {
+    const time = new Date(date);
+    return new Date(time.getTime() - time.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  };
+  const intervalFields = (slot?: Slot) => <>
+    <Field label="Starts"><input name="starts_at" className={controlClass} type="datetime-local" defaultValue={slot ? localTime(slot.starts_at) : undefined} required /></Field>
+    <Field label="Ends"><input name="ends_at" className={controlClass} type="datetime-local" defaultValue={slot ? localTime(slot.ends_at) : undefined} required /></Field>
+  </>;
+  return <div className="grid gap-5 lg:grid-cols-[1fr_minmax(0,20rem)]">
+    <Panel title="Your schedule"><Results<Slot> path="doctor/slots" version={version} empty="You have no upcoming slots.">
+      {(rows) => <ul className="divide-y divide-stone-100">{rows.map((slot) => <li className="grid gap-2 py-3" key={slot.id}>
+        <div className="flex flex-wrap justify-between gap-2"><span>{dateTime(slot.starts_at)} · {dateTime(slot.ends_at)}</span><Status value={slot.active ? "active" : "closed"} /></div>
+        {slot.active && <details><summary className="cursor-pointer font-medium text-teal-900">Change slot</summary>
+          <div className="mt-3 grid gap-3">
+            <ActionForm label="Update slot" done={refresh} submit={(form) => mutation(`doctor/slots/${slot.id}`, interval(form), "PATCH")}>{intervalFields(slot)}</ActionForm>
+            <ActionForm label="Close slot" done={refresh} submit={() => mutation(`doctor/slots/${slot.id}`, undefined, "DELETE")} />
+          </div>
+        </details>}
+      </li>)}</ul>}
+    </Results></Panel>
+    <Panel title="Open availability"><ActionForm label="Add slot" done={refresh} submit={(form) => mutation("doctor/slots", interval(form))}>{intervalFields()}</ActionForm></Panel>
+  </div>;
+}
+
+function Billing({ user, version, refresh }: { user: UserView; version: number; refresh: () => void }) {
+  const [lineCount, setLineCount] = useState(1);
+  return <div className="grid gap-5 xl:grid-cols-[1fr_minmax(0,22rem)]">
+    <Panel title="Itemized bills"><Results<Bill> path="bills" version={version} empty="No invoices are available.">
+      {(rows) => <div className="divide-y divide-stone-100">{rows.map((bill) => <article key={bill.id} className="grid gap-3 py-3">
+        <div className="flex flex-wrap justify-between gap-2"><p className="break-all font-medium">{bill.bill_number}</p><Status value={bill.status} /></div>
+        <ul className="text-sm text-stone-700">{bill.items.map((item) => <li key={item.id}>{item.description} · {item.quantity} × ₹{item.unit_amount}</li>)}</ul>
+        <p className="font-semibold">Total ₹{bill.total}</p>
+        {user.role === "staff" && bill.status !== "void" && <ActionForm label="Update status" reset={false} done={refresh} submit={(form) => mutation(`bills/${bill.id}/status`, { status: value(form, "status") }, "PATCH")}>
+          <Field label="Bill status"><select name="status" defaultValue={bill.status} className={controlClass}>{["unpaid", "partially_paid", "paid", "void"].map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select></Field>
+        </ActionForm>}
+      </article>)}</div>}
+    </Results></Panel>
+    {user.role === "staff" && <Panel title="Create invoice"><ActionForm label="Create invoice" done={refresh} submit={(form) => mutation("bills", {
+      patient_id: value(form, "patient_id"), items: form.getAll("description").map((description, i) => ({ description: String(description), quantity: Number(form.getAll("quantity")[i]), unit_amount: String(form.getAll("amount")[i]) })),
+    })}>{patientPick(version)}
+      {Array.from({ length: lineCount }, (_, i) => <fieldset className="grid gap-2 rounded-lg border border-stone-200 p-3" key={i}><legend className="px-1 text-sm font-medium">Item {i + 1}</legend>
+        <Field label="Description"><input className={controlClass} name="description" maxLength={120} required /></Field>
+        <Field label="Quantity"><input className={controlClass} name="quantity" type="number" defaultValue="1" min="1" max="1000" required /></Field>
+        <Field label="Unit amount (INR)"><input className={controlClass} name="amount" type="number" min="0" max="9999999.99" step="0.01" required /></Field>
+      </fieldset>)}
+      <div className="flex flex-wrap gap-2"><button className={secondaryClass} type="button" disabled={lineCount >= 20} onClick={() => setLineCount((n) => n + 1)}>Add line</button>
+        {lineCount > 1 && <button className={secondaryClass} type="button" onClick={() => setLineCount((n) => n - 1)}>Remove last line</button>}</div>
+    </ActionForm></Panel>}
+  </div>;
+}
+
+function TicketThread({ item, user, version, refresh }: { item: Ticket; user: UserView; version: number; refresh: () => void }) {
+  const state = useRemote<Ticket>(`tickets/${item.id}`, version);
+  const transitions: Record<string, string[]> = { open: ["in_progress", "resolved"], in_progress: ["open", "resolved"], resolved: ["in_progress", "closed"], closed: [] };
+  return <div className="space-y-3 pt-3">
+    <p className="text-sm text-stone-700">{item.description}</p>
+    {!state ? <Loading>Loading ticket history…</Loading> : state.error ? <Failure message={state.error} retry={refresh} /> :
+      <ul className="grid gap-2 text-sm text-stone-700">{state.data?.events?.map((entry) => <li key={entry.id} className="rounded-lg bg-stone-100 p-2">{entry.note}</li>)}</ul>}
+    {item.status !== "closed" && <ActionForm label="Send reply" done={refresh} submit={(form) => mutation(`tickets/${item.id}/events`, { note: value(form, "note") })}>
+      <Field label="Reply"><textarea className={controlClass} name="note" rows={2} required maxLength={1200} /></Field>
+    </ActionForm>}
+    {user.role === "staff" && item.status !== "closed" && <div className="grid gap-3 border-t border-stone-200 pt-3">
+      <ActionForm label={item.assigned_to === user.id ? "Clear assignment" : "Assign to me"} done={refresh} submit={() => mutation(`tickets/${item.id}`, { assigned_to: item.assigned_to === user.id ? null : user.id }, "PATCH")} />
+      <ActionForm label="Update ticket" reset={false} done={refresh} submit={(form) => mutation(`tickets/${item.id}`, { status: value(form, "status"), priority: value(form, "priority") }, "PATCH")}>
+        <Field label="Status"><select className={controlClass} name="status" defaultValue={item.status}>{[item.status, ...transitions[item.status]].map((status) => <option key={status}>{status}</option>)}</select></Field>
+        <Field label="Priority"><select className={controlClass} name="priority" defaultValue={item.priority}><option>normal</option><option>high</option></select></Field>
+      </ActionForm>
+    </div>}
+  </div>;
+}
+
+function Support({ user, version, refresh }: { user: UserView; version: number; refresh: () => void }) {
+  const [open, setOpen] = useState<string>();
+  return <div className="grid gap-5 lg:grid-cols-[1fr_minmax(0,22rem)]">
+    <Panel title="Ticket inbox"><Results<Ticket> path="tickets" version={version} empty="No support tickets yet.">
+      {(rows) => <div className="divide-y divide-stone-100">{rows.map((item) => <section key={item.id} className="py-3">
+        <button type="button" aria-expanded={open === item.id} onClick={() => setOpen((current) => current === item.id ? undefined : item.id)} className="flex w-full flex-wrap items-center justify-between gap-2 text-left font-semibold text-teal-900">
+          {item.subject}<Status value={item.status} />
+        </button>
+        {open === item.id && <TicketThread item={item} user={user} version={version} refresh={refresh} />}
+      </section>)}</div>}
+    </Results></Panel>
+    <Panel title="Open a support ticket"><ActionForm label="Open ticket" done={refresh} submit={(form) => mutation("tickets", {
+      subject: value(form, "subject"), description: value(form, "description"), category: value(form, "category"), patient_id: blankToNull(form, "patient_id"),
+    })}>{user.role === "staff" && patientPick(version)}
+      <Field label="Category"><select name="category" className={controlClass}><option value="general">General</option><option value="appointment">Appointment</option><option value="billing">Billing</option></select></Field>
+      <Field label="Subject"><input name="subject" className={controlClass} maxLength={120} required /></Field>
+      <Field label="Description"><textarea name="description" className={controlClass} required rows={4} maxLength={1200} /></Field>
+    </ActionForm></Panel>
+  </div>;
+}
+
+function Administration({ version, refresh }: { version: number; refresh: () => void }) {
+  const accounts = useRemote<Page<Account>>("admin/users?limit=50", version);
+  return <div className="grid gap-5 lg:grid-cols-2">
+    <Panel title="Departments">
+      <ActionForm label="Add department" done={refresh} submit={(form) => mutation("admin/departments", { name: value(form, "name") })}>
+        <Field label="Department name"><input name="name" className={controlClass} maxLength={100} required /></Field>
+      </ActionForm>
+      <div className="mt-5"><Results<Department> path="departments" version={version} empty="No departments yet.">
+        {(rows) => <ul className="divide-y divide-stone-100">{rows.map((row) => <li className="flex flex-wrap items-center justify-between gap-3 py-2" key={row.id}><span>{row.name}</span><ActionForm label={row.active ? "Deactivate" : "Activate"} done={refresh} submit={() => mutation(`admin/departments/${row.id}`, { name: row.name, active: !row.active }, "PATCH")} /></li>)}</ul>}
+      </Results></div>
+    </Panel>
+    <Panel title="Provision staff account"><ActionForm label="Create account" done={refresh} submit={(form) => mutation("admin/users", { ...person(form), role: value(form, "role") })}>
+      {personFields}<Field label="Role"><select className={controlClass} name="role"><option value="doctor">Doctor</option><option value="staff">Staff</option></select></Field>
+    </ActionForm></Panel>
+    <Panel title="Doctor profiles"><ActionForm label="Add doctor profile" done={refresh} submit={(form) => mutation("admin/doctors", { user_id: value(form, "user_id"), department_id: value(form, "department_id"), specialty: value(form, "specialty") })}>
+      <Field label="Doctor account"><select className={controlClass} name="user_id" required><option value="">Select a doctor account</option>{accounts?.data?.items.filter((item) => item.role === "doctor" && item.active).map((item) => <option value={item.id} key={item.id}>{item.display_name}</option>)}</select></Field>
+      <Pick<Department> name="department_id" path="departments" label="Department" display={(item) => item.name} version={version} />
+      <Field label="Specialty"><input className={controlClass} name="specialty" maxLength={120} required /></Field>
+    </ActionForm></Panel>
+    <Panel title="Operational accounts"><Results<Account> path="admin/users" version={version} empty="No operational accounts yet.">
+      {(rows) => <ul className="divide-y divide-stone-100">{rows.map((account) => <li className="flex justify-between gap-2 py-3" key={account.id}><span>{account.display_name}</span><Status value={account.role} /></li>)}</ul>}
+    </Results></Panel>
+  </div>;
+}
+
+export function HospitalWorkspace({ user, section }: { user: UserView; section: HospitalSection }) {
+  const [version, setVersion] = useState(0);
+  const refresh = () => setVersion((current) => current + 1);
+  const props = { user, version, refresh };
+  switch (section) {
+    case "patients": return <Patients {...props} />;
+    case "doctors": return <Doctors {...props} />;
+    case "appointments": return <Appointments {...props} />;
+    case "schedule": return <Schedule {...props} />;
+    case "billing": return <Billing {...props} />;
+    case "support": return <Support {...props} />;
+    case "administration": return <Administration {...props} />;
+  }
+}

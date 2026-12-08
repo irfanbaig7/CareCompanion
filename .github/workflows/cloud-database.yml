@@ -9,6 +9,7 @@ on:
         required: true
         options:
           - verify-test
+          - verify-gemini
           - migrate-demo
 
 permissions:
@@ -35,6 +36,7 @@ jobs:
         working-directory: apps/api
         env:
           APP_ENV: test
+          AI_PROVIDER: fixture
           DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
           REDIS_URL: ${{ secrets.TEST_REDIS_URL }}
           RUN_INTEGRATION: "1"
@@ -54,6 +56,7 @@ jobs:
       - name: Seed fictional users and verify the browser auth flow
         env:
           APP_ENV: test
+          AI_PROVIDER: fixture
           DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
           REDIS_URL: ${{ secrets.TEST_REDIS_URL }}
           WEB_ORIGIN: http://127.0.0.1:3000
@@ -71,7 +74,31 @@ jobs:
           export DEMO_SEED_PASSWORDS="$(python -c 'import json, os; p=os.environ["AUTH_E2E_PASSWORD"]; print(json.dumps({r: f"{p}-{r}" for r in ("patient", "doctor", "staff", "admin")}))')"
           echo "::add-mask::$DEMO_SEED_PASSWORDS"
           uv --directory apps/api run --locked python -m app.modules.auth.seed
+          uv --directory apps/api run --locked python -m app.modules.hospital.seed
           npm run test:e2e --workspace @carecompanion/web
+
+  verify-gemini:
+    if: github.ref == 'refs/heads/main' && inputs.operation == 'verify-gemini'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: carecompanion-test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: python -m pip install uv==0.13.13
+      - run: uv sync --locked --project apps/api
+      - name: Verify Gemini with a fictional prompt
+        working-directory: apps/api
+        env:
+          APP_ENV: test
+          AI_PROVIDER: gemini
+          RUN_LIVE_GEMINI: "1"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          : "${GEMINI_API_KEY:?Set the Free-tier GEMINI_API_KEY in the carecompanion-test environment.}"
+          uv run --locked pytest tests/test_assistant_provider.py::test_live_gemini -q
 
   migrate-demo:
     if: github.ref == 'refs/heads/main' && inputs.operation == 'migrate-demo'

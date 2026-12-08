@@ -15,6 +15,7 @@ from app.modules.auth.security import (
     refresh_session_id,
     token_digest,
 )
+from app.modules.hospital.models import Patient
 
 
 def create_user(
@@ -31,7 +32,10 @@ def create_user(
         .on_conflict_do_nothing(index_elements=[User.email])
         .returning(User)
     )
-    return db.scalars(statement).one_or_none()
+    user = db.scalars(statement).one_or_none()
+    if user is not None and role == Role.PATIENT:
+        db.add(Patient(id=user.id, user_id=user.id, patient_number=f"P-{user.id.hex}"))
+    return user
 
 
 def start_session(db: Session, user: User, settings: Settings) -> tuple[LoginSession, str]:

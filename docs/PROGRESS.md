@@ -1,5 +1,16 @@
 # Progress
 
+## Phases 3–6 — Role workspaces, hospital operations, and assistant
+
+- Phase 3 adds responsive dashboards for patients, doctors, staff, and admins. Their navigation and summaries use role-scoped API data with loading, empty, and error states.
+- Phase 4 adds departments, doctor profiles, patient profiles and care assignments, availability, appointment management, bills, and support tickets. Booking, changes, and cancellations use database locks and idempotency keys. The isolated test database has a synthetic hospital seed.
+- Phase 5 adds persistent conversation history, a bounded Gemini integration, a run API with progress and message streaming, and a patient chat UI. CI uses an explicitly labeled test provider.
+- Phase 6 adds doctor, slot, and appointment lookup tools and booking, rescheduling, and cancellation proposals. The appointment changes after the signed-in patient confirms a current proposal. Execution uses the same authorization and booking rules as the portal.
+
+Verification pending on GitHub Actions for migrations `0003_hospital` and `0004_assistant` and the isolated database and browser test batch. Live Gemini verification requires the Free-tier `GEMINI_API_KEY` in the `carecompanion-test` GitHub environment. The workflow and credential location are documented in [CLOUD_SETUP.md](CLOUD_SETUP.md).
+
+Next development phase after verification and user instruction is **Phase 7 — Policy retrieval and cited answers**.
+
 ## Phase 2 — Authentication, sessions, and role-based access (complete)
 
 Verified on December 8, 2026, at code revision `21d1728`. Application deployment remains gated on completion of the project and explicit approval.

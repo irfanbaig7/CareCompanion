@@ -25,6 +25,15 @@ class Settings(BaseSettings):
     refresh_session_days: Annotated[int, Field(ge=1, le=30)] = 14
     login_attempt_limit: Annotated[int, Field(ge=1, le=50)] = 8
     login_window_seconds: Annotated[int, Field(ge=10, le=3600)] = 60
+    ai_provider: Literal["gemini", "fixture"] = "gemini"
+    gemini_api_key: SecretStr | None = None
+    gemini_model: Literal["gemini-3.1-flash-lite"] = "gemini-3.1-flash-lite"
+
+    @model_validator(mode="after")
+    def fixture_is_test_only(self) -> Self:
+        if self.ai_provider == "fixture" and self.app_env != "test":
+            raise ValueError("The deterministic assistant fixture requires APP_ENV=test.")
+        return self
 
     @field_validator("jwt_secret")
     @classmethod

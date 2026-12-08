@@ -1,0 +1,395 @@
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from hmac import compare_digest
+from typing import Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import Engine, func, select
+from sqlalchemy.orm import Session
+
+from app.modules.assistant.actions import execute_approval
+from app.modules.assistant.models import Approval, Conversation, Message, Run, ToolCall
+from app.modules.assistant.worker import process_run
+from app.modules.auth.dependencies import AuthDB, CurrentActor, audit, require_csrf
+from app.modules.auth.errors import AuthError, unavailable
+from app.modules.auth.models import Role, User
+from app.modules.hospital.services import allowed, conflict, missing
+
+router = APIRouter(prefix="/api/v1", tags=["Care assistant"])
+mutation = [Depends(require_csrf)]
+active_states = ("queued", "running")
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class ConversationInput(Input):
+    title: str = Field("New conversation", min_length=1, max_length=100)
+
+
+class RunInput(Input):
+    message: str = Field(min_length=1, max_length=1800)
+
+    @field_validator("message")
+    @classmethod
+    def reject_null(cls, value: str) -> str:
+        if "\0" in value:
+            raise ValueError("Text cannot contain null characters.")
+        return value
+
+
+class DecisionInput(Input):
+    version: int = Field(ge=1)
+    payload_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+def view(row: object, *fields: str) -> dict[str, Any]:
+    return {field: getattr(row, field) for field in fields}
+
+
+def conversation_view(row: Conversation) -> dict[str, Any]:
+    return view(row, "id", "title", "created_at", "updated_at")
+
+
+def message_view(row: Message) -> dict[str, Any]:
+    return view(row, "id", "role", "content", "created_at", "run_id") | {"citations": []}
+
+
+def approval_view(row: Approval) -> dict[str, Any]:
+    result = view(
+        row,
+        "id",
+        "run_id",
+        "action_type",
+        "payload",
+        "payload_hash",
+        "status",
+        "expires_at",
+        "version",
+        "appointment_id",
+    )
+    if row.status == "pending" and row.expires_at <= datetime.now(UTC):
+        result["status"] = "expired"
+    return result
+
+
+def run_view(db: Session, row: Run) -> dict[str, Any]:
+    result = view(
+        row, "id", "conversation_id", "status", "provider", "model", "label", "error_code"
+    )
+    approval = db.scalar(select(Approval).where(Approval.run_id == row.id))
+    results = db.scalars(
+        select(ToolCall).where(ToolCall.run_id == row.id).order_by(ToolCall.created_at, ToolCall.id)
+    )
+    result["approval"] = approval_view(approval) if approval else None
+    result["tools"] = [view(item, "name", "status", "items") for item in results]
+    return result
+
+
+def find_conversation(
+    db: Session, user: User, conversation_id: UUID, *, lock: bool = False
+) -> Conversation:
+    allowed(user, Role.PATIENT)
+    query = select(Conversation).where(
+        Conversation.id == conversation_id, Conversation.owner_user_id == user.id
+    )
+    row = db.scalar(query.with_for_update() if lock else query)
+    if row is None:
+        raise missing("Conversation")
+    return row
+
+
+def find_run(db: Session, user: User, run_id: UUID, *, lock: bool = False) -> Run:
+    allowed(user, Role.PATIENT)
+    query = select(Run).where(Run.id == run_id, Run.actor_id == user.id)
+    row = db.scalar(query.with_for_update() if lock else query)
+    if row is None:
+        raise missing("Assistant run")
+    return row
+
+
+@router.get("/conversations")
+def list_conversations(db: AuthDB, actor: CurrentActor) -> list[dict[str, Any]]:
+    allowed(actor.user, Role.PATIENT)
+    rows = db.scalars(
+        select(Conversation)
+        .where(Conversation.owner_user_id == actor.user.id)
+        .order_by(Conversation.updated_at.desc(), Conversation.id)
+        .limit(50)
+    )
+    return [conversation_view(row) for row in rows]
+
+
+@router.post("/conversations", status_code=201, dependencies=mutation)
+def create_conversation(body: ConversationInput, db: AuthDB, actor: CurrentActor) -> dict[str, Any]:
+    allowed(actor.user, Role.PATIENT)
+    if "\0" in body.title:
+        raise AuthError(422, "invalid_title", "Enter a valid title.")
+    row = Conversation(owner_user_id=actor.user.id, title=body.title)
+    db.add(row)
+    db.commit()
+    return conversation_view(row)
+
+
+@router.delete("/conversations/{conversation_id}", status_code=204, dependencies=mutation)
+def delete_conversation(
+    conversation_id: UUID, db: AuthDB, actor: CurrentActor, request: Request
+) -> Response:
+    row = find_conversation(db, actor.user, conversation_id, lock=True)
+    if db.scalar(
+        select(Run.id).where(Run.conversation_id == row.id, Run.status.in_(active_states)).limit(1)
+    ):
+        raise conflict("Cancel or finish the active run before deleting this conversation.")
+    audit(
+        db,
+        request,
+        "conversation.deleted",
+        "success",
+        actor_id=actor.user.id,
+        entity_type="conversation",
+        entity_id=row.id,
+    )
+    db.delete(row)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/conversations/{conversation_id}/messages")
+def messages(conversation_id: UUID, db: AuthDB, actor: CurrentActor) -> list[dict[str, Any]]:
+    row = find_conversation(db, actor.user, conversation_id)
+    items = list(
+        db.scalars(
+            select(Message)
+            .where(Message.conversation_id == row.id)
+            .order_by(Message.created_at.desc(), Message.id.desc())
+            .limit(100)
+        )
+    )
+    return [message_view(item) for item in reversed(items)]
+
+
+@router.post("/conversations/{conversation_id}/runs", status_code=202, dependencies=mutation)
+def start_run(
+    conversation_id: UUID,
+    body: RunInput,
+    db: AuthDB,
+    actor: CurrentActor,
+    request: Request,
+    tasks: BackgroundTasks,
+) -> dict[str, Any]:
+    conversation = find_conversation(db, actor.user, conversation_id, lock=True)
+    settings = request.app.state.settings
+    if settings.ai_provider == "gemini" and settings.gemini_api_key is None:
+        raise AuthError(503, "provider_unconfigured", "The Gemini API key is not configured.")
+
+    now = datetime.now(UTC)
+    active = db.scalar(
+        select(Run)
+        .where(Run.conversation_id == conversation.id, Run.status.in_(active_states))
+        .with_for_update()
+    )
+    if active is not None:
+        if active.created_at > now - timedelta(minutes=2):
+            raise conflict("This conversation already has an active request.")
+        active.status, active.label, active.finished_at = (
+            "failed",
+            "The previous request timed out.",
+            now,
+        )
+        active.error_code = "run_timeout"
+        db.flush()
+    db.execute(select(User.id).where(User.id == actor.user.id).with_for_update())
+    count = (
+        db.scalar(
+            select(func.count(Run.id)).where(
+                Run.actor_id == actor.user.id, Run.created_at > now - timedelta(days=1)
+            )
+        )
+        or 0
+    )
+    if count >= 15:
+        raise AuthError(429, "assistant_quota", "The daily assistant limit has been reached.")
+    row = Run(
+        conversation_id=conversation.id,
+        actor_id=actor.user.id,
+        provider=settings.ai_provider,
+        model=settings.gemini_model if settings.ai_provider == "gemini" else "fixture",
+    )
+    db.add(row)
+    db.flush()
+    db.add(
+        Message(conversation_id=conversation.id, run_id=row.id, role="user", content=body.message)
+    )
+    if conversation.title == "New conversation":
+        conversation.title = body.message[:75]
+    conversation.updated_at = now
+    engine: Engine | None = request.app.state.database
+    if engine is None:
+        raise unavailable()
+    db.commit()
+    tasks.add_task(process_run, engine, settings, row.id)
+    return run_view(db, row)
+
+
+@router.get("/runs/{run_id}")
+def run_details(run_id: UUID, db: AuthDB, actor: CurrentActor) -> dict[str, Any]:
+    return run_view(db, find_run(db, actor.user, run_id))
+
+
+@router.post("/runs/{run_id}/cancel", dependencies=mutation)
+def cancel_run(run_id: UUID, db: AuthDB, actor: CurrentActor) -> dict[str, Any]:
+    row = find_run(db, actor.user, run_id, lock=True)
+    if row.status in active_states:
+        row.status, row.label, row.finished_at = "cancelled", "Cancelled", datetime.now(UTC)
+        db.commit()
+    return run_view(db, row)
+
+
+def snapshot(
+    engine: Engine, run_id: UUID, actor_id: UUID
+) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
+    with Session(engine) as db:
+        row = db.scalar(select(Run).where(Run.id == run_id, Run.actor_id == actor_id))
+        if row is None:
+            return None
+        message = db.scalar(
+            select(Message).where(Message.run_id == row.id, Message.role == "assistant")
+        )
+        return run_view(db, row), message_view(message) if message else None
+
+
+def event(name: str, data: dict[str, Any]) -> str:
+    return f"event: {name}\ndata: {json.dumps(jsonable_encoder(data), ensure_ascii=False)}\n\n"
+
+
+async def event_stream(engine: Engine, run_id: UUID, actor_id: UUID) -> AsyncIterator[str]:
+    previous: tuple[str, str] | None = None
+    observed_tools = 0
+    for _ in range(76):
+        state = await run_in_threadpool(snapshot, engine, run_id, actor_id)
+        if state is None:
+            yield event(
+                "error", {"code": "not_found", "message": "The assistant run is unavailable."}
+            )
+            return
+        run, message = state
+        current = (run["status"], run["label"])
+        if current != previous:
+            yield event(
+                "status", {"status": current[0], "label": current[1], "provider": run["provider"]}
+            )
+            previous = current
+        for tool in run["tools"][observed_tools:]:
+            yield event("tool_result", tool)
+        observed_tools = len(run["tools"])
+        if current[0] not in active_states:
+            if run["approval"]:
+                yield event("approval_required", {"approval": run["approval"]})
+            if message is not None:
+                content = message["content"]
+                for offset in range(0, len(content), 100):
+                    yield event("delta", {"text": content[offset : offset + 100]})
+            if current[0] == "failed":
+                yield event("error", {"code": run["error_code"], "message": current[1]})
+            else:
+                yield event(
+                    "completed",
+                    {"run_id": run_id, "message_id": message["id"] if message else None},
+                )
+            return
+        yield ": waiting\n\n"
+        await asyncio.sleep(1)
+    yield event("status", {"status": "waiting", "label": "Reconnect to check the saved result."})
+
+
+@router.get("/runs/{run_id}/events")
+def run_events(
+    run_id: UUID, db: AuthDB, actor: CurrentActor, request: Request
+) -> StreamingResponse:
+    find_run(db, actor.user, run_id)
+    actor_id = actor.user.id
+    engine: Engine | None = request.app.state.database
+    if engine is None:
+        raise unavailable()
+    db.rollback()
+    return StreamingResponse(
+        event_stream(engine, run_id, actor_id),
+        media_type="text/event-stream",
+        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"},
+    )
+
+
+def find_approval(db: Session, patient: User, approval_id: UUID, *, lock: bool = False) -> Approval:
+    allowed(patient, Role.PATIENT)
+    statement = select(Approval).where(Approval.id == approval_id, Approval.actor_id == patient.id)
+    row = db.scalar(statement.with_for_update() if lock else statement)
+    if row is None:
+        raise missing("Approval")
+    return row
+
+
+@router.get("/approvals")
+def approvals(db: AuthDB, actor: CurrentActor) -> list[dict[str, Any]]:
+    allowed(actor.user, Role.PATIENT)
+    rows = db.scalars(
+        select(Approval)
+        .where(Approval.actor_id == actor.user.id)
+        .order_by(Approval.created_at.desc())
+        .limit(50)
+    )
+    return [approval_view(row) for row in rows]
+
+
+@router.get("/approvals/{approval_id}")
+def approval_details(approval_id: UUID, db: AuthDB, actor: CurrentActor) -> dict[str, Any]:
+    return approval_view(find_approval(db, actor.user, approval_id))
+
+
+@router.post("/approvals/{approval_id}/{decision}", dependencies=mutation)
+def decide(
+    approval_id: UUID,
+    decision: Literal["approve", "reject"],
+    body: DecisionInput,
+    db: AuthDB,
+    actor: CurrentActor,
+    request: Request,
+) -> dict[str, Any]:
+    row = find_approval(db, actor.user, approval_id, lock=True)
+    if row.status != "pending":
+        return approval_view(row)
+    if body.version != row.version or not compare_digest(body.payload_hash, row.payload_hash):
+        raise conflict("The proposal changed. Reopen it before deciding.")
+    now = datetime.now(UTC)
+    if row.expires_at <= now:
+        row.status = "expired"
+    elif decision == "reject":
+        row.status = "rejected"
+    else:
+        try:
+            with db.begin_nested():
+                appointment = execute_approval(db, actor.user, row)
+                row.appointment_id = appointment.id
+                row.status = "executed"
+        except AuthError:
+            row.status = "failed"
+    row.version += 1
+    row.decided_at = now
+    audit(
+        db,
+        request,
+        "approval.decision",
+        row.status,
+        actor_id=actor.user.id,
+        entity_type="approval",
+        entity_id=row.id,
+    )
+    db.commit()
+    return approval_view(row)

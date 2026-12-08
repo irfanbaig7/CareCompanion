@@ -13,8 +13,10 @@ from starlette.middleware.base import RequestResponseEndpoint
 from app.core.settings import Settings, load_settings
 from app.db.database import database_engine
 from app.health import router as health_router
+from app.modules.assistant.routes import router as assistant_router
 from app.modules.auth.errors import AuthError
 from app.modules.auth.routes import router as auth_router
+from app.modules.hospital.routes import router as hospital_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -84,6 +86,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(auth_router)
+    app.include_router(hospital_router)
+    app.include_router(assistant_router)
     return app
 
 

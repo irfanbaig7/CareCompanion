@@ -12,6 +12,10 @@ export function authCookieHeader(source: CookieReader, names: readonly string[])
 }
 
 export function authUpstream(path: string): URL | null {
+  return apiUpstream(`auth/${path}`);
+}
+
+export function apiUpstream(path: string): URL | null {
   const configured = process.env.API_BASE_URL;
   if (!configured) return null;
 
@@ -20,7 +24,7 @@ export function authUpstream(path: string): URL | null {
     const loopbackDev = process.env.NODE_ENV === "development" && base.protocol === "http:" &&
       ["127.0.0.1", "localhost"].includes(base.hostname);
     if ((!loopbackDev && base.protocol !== "https:") || base.username || base.password) return null;
-    return new URL(`/api/v1/auth/${path}`, base);
+    return new URL(`/api/v1/${path}`, base);
   } catch {
     return null;
   }
