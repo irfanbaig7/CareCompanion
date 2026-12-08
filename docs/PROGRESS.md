@@ -1,5 +1,11 @@
 # Progress
 
+## Phase 2 — Authentication, sessions, and role-based access (in progress)
+
+- Added users, rotating sessions and authentication audit logs in migration `0002_auth`. Implemented Argon2id, short-lived JWTs, Secure HttpOnly cookies, CSRF protection, and Upstash login throttling.
+- Implemented patient-only public registration, sign-in and sign-out, session recovery, protected role dashboards, admin-only doctor/staff provisioning, and operator-controlled synthetic account seeds.
+- Extended the `verify-test` workflow for live API checks and Chromium browser tests against the isolated Neon database and existing Upstash instance. Application deployment and demo migrations remain untouched during this test phase.
+
 ## Phase 1 — Cloud-first foundation (complete)
 
 Phase 1 passed GitHub Actions CI and live cloud verification on December 8, 2026. Application deployment and public URL smoke checks remain gated on completion of the entire project and explicit user approval.

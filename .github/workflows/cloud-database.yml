@@ -22,7 +22,7 @@ jobs:
   verify-test:
     if: github.ref == 'refs/heads/main' && inputs.operation == 'verify-test'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment: carecompanion-test
     steps:
       - uses: actions/checkout@v6
@@ -44,6 +44,34 @@ jobs:
           uv run --locked alembic upgrade head
           uv run --locked alembic current --check-heads
           uv run --locked pytest -m integration
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Install the Chromium test browser
+        run: npm exec --workspace @carecompanion/web -- playwright install --with-deps chromium
+      - name: Seed fictional users and verify the browser auth flow
+        env:
+          APP_ENV: test
+          DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
+          REDIS_URL: ${{ secrets.TEST_REDIS_URL }}
+          WEB_ORIGIN: http://127.0.0.1:3000
+          API_BASE_URL: http://127.0.0.1:8000
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          export JWT_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          export AUTH_E2E_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          export DEMO_SEED_COHORT="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "::add-mask::$JWT_SECRET"
+          echo "::add-mask::$AUTH_E2E_PASSWORD"
+          for role in patient doctor staff admin registration; do
+            echo "::add-mask::${AUTH_E2E_PASSWORD}-${role}"
+          done
+          export DEMO_SEED_PASSWORDS="$(python -c 'import json, os; p=os.environ["AUTH_E2E_PASSWORD"]; print(json.dumps({r: f"{p}-{r}" for r in ("patient", "doctor", "staff", "admin")}))')"
+          echo "::add-mask::$DEMO_SEED_PASSWORDS"
+          uv --directory apps/api run --locked python -m app.modules.auth.seed
+          npm run test:e2e --workspace @carecompanion/web
 
   migrate-demo:
     if: github.ref == 'refs/heads/main' && inputs.operation == 'migrate-demo'

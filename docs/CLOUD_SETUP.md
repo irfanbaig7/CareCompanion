@@ -54,3 +54,11 @@ Invoke-RestMethod "$ccApiOrigin/health/ready"
 ```
 
 Expect `200` on liveness and readiness, with both dependency checks true. Open the Vercel homepage and confirm it reports real readiness from the hosted API. Keep the workflow links and HTTP outcomes in `docs/PROGRESS.md`.
+
+## Phase 2 verification and deferred hosting configuration
+
+Run **Cloud database → verify-test** on `main`. The workflow applies `0002_auth` and runs the API integration suite against the existing `carecompanion_test` database and Upstash. It generates a fresh JWT signing key and four unique seed passwords in the runner, seeds the fictional accounts, then runs the browser suite with runner-local Next.js and FastAPI processes. It does not dispatch the demo migration or deploy the application.
+
+For the approved release only, add `JWT_SECRET` to the Render environment using a unique cryptographically random value of at least 32 bytes. Set `WEB_ORIGIN` to the exact Vercel HTTPS origin. The existing `DATABASE_URL` must use a runtime role with `SELECT` and `INSERT` on `users`, `SELECT`, `INSERT`, and `UPDATE` on `sessions`, and `INSERT` on `audit_logs` (plus `SELECT` on its generated `created_at` column for insert results). Run migrations separately with the direct Neon owner connection. Never put the signing key in Vercel client variables.
+
+To provision persistent demo accounts after approval, run `uv run --locked python -m app.modules.auth.seed` from `apps/api` in an authorized cloud runner with `APP_ENV=demo`, the scoped database URL, and `DEMO_SEED_PASSWORDS` as a secret JSON object with four distinct strong passwords keyed by `patient`, `doctor`, `staff`, and `admin`. The addresses are those role names at `demo.carecompanion.example.com`. The command verifies existing accounts and never overwrites their roles or passwords.

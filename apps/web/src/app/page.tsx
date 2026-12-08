@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 
 import { readHealth } from "../lib/health";
@@ -41,6 +42,10 @@ export default function Home() {
         <p className="mt-5 max-w-lg text-base leading-relaxed text-stone-700 sm:text-lg">
           This demo uses fictional hospital and patient records.
         </p>
+        <div className="mt-7 flex flex-wrap items-center gap-4 text-sm font-semibold">
+          <Link href="/login" className="rounded-lg bg-teal-800 px-4 py-2.5 text-white hover:bg-teal-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700">Sign in</Link>
+          <Link href="/register" className="text-teal-900 underline-offset-4 hover:underline">Create a patient account</Link>
+        </div>
         <section
           aria-labelledby="service-status"
           className="mt-10 max-w-lg rounded-2xl border border-stone-200 bg-white p-6"

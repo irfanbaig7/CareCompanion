@@ -1,6 +1,6 @@
 # API
 
-FastAPI exposes interactive Swagger UI at `/docs` on the Render service's HTTPS origin and publishes the OpenAPI schema at `/openapi.json`. Operational probes live at `/health`. Application APIs will use `/api/v1` once introduced.
+FastAPI exposes interactive Swagger UI at `/docs` and publishes the OpenAPI schema at `/openapi.json`. Operational probes live at `/health`. Application APIs are under `/api/v1`.
 
 | Endpoint | Status | Response |
 | --- | --- | --- |
@@ -9,3 +9,17 @@ FastAPI exposes interactive Swagger UI at `/docs` on the Render service's HTTPS 
 | `GET /health/ready` | `503` | `{"status":"unavailable","checks":{"database":false,"redis":false}}` when one or both checks fail. The booleans report each dependency independently. |
 
 The Vercel page requests readiness from its Next.js server using the server-only `API_BASE_URL` setting. Render uses liveness for platform health checks so a dependency outage does not trigger application restarts. Readiness checks Neon PostgreSQL with pgvector and Upstash Redis using certificate-verified TLS.
+
+## Authentication
+
+| Endpoint | Result |
+| --- | --- |
+| `GET /api/v1/auth/csrf` | Issues a signed CSRF cookie and returns `{ "csrf_token": "…" }`. |
+| `POST /api/v1/auth/register` | Accepts `email`, `display_name`, and `password` (12–128 characters). Creates a patient and signs them in. The role field is rejected. Returns `201` or `409` for a duplicate address. |
+| `POST /api/v1/auth/login` | Accepts `email` and `password`. Returns the user profile or `401` for invalid credentials/inactive accounts. `429` includes a `Retry-After` header. |
+| `GET /api/v1/auth/me` | Returns `id`, `email`, `display_name`, and the current database `role` when the access token and session are valid. |
+| `POST /api/v1/auth/refresh` | Rotates the refresh token and sets a new access cookie. Expired, revoked and already rotated tokens receive `401`. |
+| `POST /api/v1/auth/logout` | Revokes the current session, clears both authentication cookies and returns `204`. |
+| `POST /api/v1/admin/users` | Requires an active admin session. Accepts the registration fields plus `role` set to `doctor` or `staff`. Creating administrators requires the controlled seed operation. |
+
+The browser uses Next.js `/api/auth/{operation}` for the allowlisted authentication routes. The client first requests the CSRF challenge and echoes it in `X-CSRF-Token` on each mutation. The API checks the signed cookie, header, and exact `Origin` against `WEB_ORIGIN`. Browser cookies are Secure, HttpOnly, host-only, and SameSite Lax. API responses include `X-Request-ID` and authenticated data uses `Cache-Control: no-store`. Errors have `code`, `message`, `request_id` and optional safe field details. Credentials and tokens are never returned in validation errors or audit rows.

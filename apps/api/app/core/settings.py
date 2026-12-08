@@ -1,8 +1,9 @@
 from os import environ
 from pathlib import Path
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
 
-from pydantic import PostgresDsn, RedisDsn, field_validator, model_validator
+from pydantic import Field, PostgresDsn, RedisDsn, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -16,6 +17,45 @@ class Settings(BaseSettings):
     app_env: Literal["development", "test", "demo"] = "development"
     database_url: PostgresDsn | None = None
     redis_url: RedisDsn | None = None
+    jwt_secret: SecretStr | None = None
+    jwt_issuer: str = "care-companion"
+    jwt_audience: str = "care-companion-web"
+    web_origin: str | None = None
+    access_token_minutes: Annotated[int, Field(ge=1, le=30)] = 15
+    refresh_session_days: Annotated[int, Field(ge=1, le=30)] = 14
+    login_attempt_limit: Annotated[int, Field(ge=1, le=50)] = 8
+    login_window_seconds: Annotated[int, Field(ge=10, le=3600)] = 60
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def require_long_signing_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value().encode()) < 32:
+            raise ValueError("JWT_SECRET must be at least 32 bytes.")
+        return value
+
+    @model_validator(mode="after")
+    def require_web_origin(self) -> Self:
+        if self.web_origin is None:
+            return self
+
+        self.web_origin = self.web_origin.rstrip("/")
+        origin = urlsplit(self.web_origin)
+        loopback_dev = (
+            self.app_env != "demo"
+            and origin.scheme == "http"
+            and origin.hostname in {"localhost", "127.0.0.1"}
+        )
+        if (
+            not origin.hostname
+            or (origin.scheme != "https" and not loopback_dev)
+            or origin.username is not None
+            or origin.password is not None
+            or origin.path
+            or origin.query
+            or origin.fragment
+        ):
+            raise ValueError("WEB_ORIGIN must be an HTTPS origin without a path or credentials.")
+        return self
 
     @field_validator("redis_url")
     @classmethod

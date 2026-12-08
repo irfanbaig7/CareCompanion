@@ -1,6 +1,7 @@
 from alembic import context
 from app.core.settings import load_settings
 from app.db.database import Base, database_engine
+from app.modules.auth import models  # noqa: F401 - register auth tables on Base.metadata
 
 if context.is_offline_mode():
     context.configure(dialect_name="postgresql", target_metadata=Base.metadata, literal_binds=True)
