@@ -5,6 +5,7 @@ export default defineConfig({
   testDir: "./tests",
   workers: 1,
   timeout: 60000,
+  expect: { timeout: 15000 },
   reporter: "list",
   use: { ...devices["Desktop Chrome"], baseURL: "http://127.0.0.1:3000" },
   webServer: [

@@ -7,7 +7,9 @@
 - Phase 5 adds persistent conversation history, a bounded Gemini integration, a run API with progress and message streaming, and a patient chat UI. CI uses an explicitly labeled test provider.
 - Phase 6 adds doctor, slot, and appointment lookup tools and booking, rescheduling, and cancellation proposals. The appointment changes after the signed-in patient confirms a current proposal. Execution uses the same authorization and booking rules as the portal.
 
-Verification pending on GitHub Actions for migrations `0003_hospital` and `0004_assistant` and the isolated database and browser test batch. Live Gemini verification requires the Free-tier `GEMINI_API_KEY` in the `carecompanion-test` GitHub environment. The workflow and credential location are documented in [CLOUD_SETUP.md](CLOUD_SETUP.md).
+The [first GitHub CI run](https://github.com/irfanbaig7/CareCompanion/actions/runs/48018677066) passed. The [first cloud run](https://github.com/irfanbaig7/CareCompanion/actions/runs/48018712223) reached migration `0004_assistant`, passed nine API integration tests and passed both new portal browser tests. One existing signup browser assertion timed out while waiting for the dashboard redirect. The browser assertion budget was increased for the hosted runner. A full rerun is pending.
+
+Live Gemini verification requires the Free-tier `GEMINI_API_KEY` in the `carecompanion-test` GitHub environment. The workflow and credential location are documented in [CLOUD_SETUP.md](CLOUD_SETUP.md).
 
 Next development phase after verification and user instruction is **Phase 7 — Policy retrieval and cited answers**.
 
