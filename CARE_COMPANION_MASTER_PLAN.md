@@ -3,7 +3,7 @@
 **Audience:** Codex / autonomous coding agent working in Cursor\
 **Product:** AI-powered hospital operations and patient care coordination platform\
 **Delivery:** Full-stack portfolio application with a verified free cloud demo.\
-**Hard constraints:** ₹0 service budget; synthetic data only; no clinical diagnosis, treatment recommendations or prescriptions; no paid subscriptions; no fake implementations. Docker, databases, Redis and AI models do not run on the developer machine.
+**Hard constraints:** ₹0 service budget; synthetic data only; no clinical diagnosis, treatment recommendations or prescriptions; no paid subscriptions; no fake implementations. Docker, databases, Redis and AI models do not run on the developer machine. Application deployment requires completion of the entire project and explicit user approval.
 
 ## 1. Instructions to the coding agent
 
@@ -317,7 +317,7 @@ Follow this order; build foundational services before adding AI complexity. Phas
 
 | Phase | Implementation tasks | Done when |
 |---|---|---|
-| 1 — Foundation | Web/API shells, FastAPI health endpoints, verified TLS, Vercel Hobby and Render Free config, Neon with pgvector, Upstash Redis, Alembic, CI and environment examples | Hosted web and API work; cloud migrations, readiness `200` and live integration test pass; cloud quickstart works |
+| 1 — Foundation | Web/API shells, FastAPI health endpoints, verified TLS, Vercel Hobby and Render Free config, Neon with pgvector, Upstash Redis, Alembic, CI and environment examples | Web and API CI pass. GitHub Actions applies the cloud migrations and verifies readiness `200` against real Neon and Upstash through the integration test. Application hosting remains a post-completion release step. |
 | 2 — Auth | Users/sessions migrations, password hashing, login/register/refresh/logout, role guards, same-origin proxy, seeded accounts | All four roles reach correct dashboards; auth and cross-role tests pass |
 | 3 — UI/UX | Responsive app shell, landing/auth pages, role routes, navigation, shared UI components, accessible states | Mobile and desktop routes work without dead links; feature shells clearly labeled until integrated |
 | 4 — Hospital core | Departments, doctors, care assignments, slots, appointments, patients, bills, ticket base, real UI + APIs, synthetic seeds | Patient can book and reschedule; staff manages appointments/bills; doctor sees own schedule; race tests pass |
@@ -330,13 +330,15 @@ Follow this order; build foundational services before adding AI complexity. Phas
 | 11 — Human-in-the-loop | LangGraph interrupt/resume linked to durable proposals, approval inbox, human escalation, staff ticket workflow, safety regression suite | Approval survives restart; expired/tampered/duplicate decisions fail safely; tickets can resolve |
 | 12 — Automation | Redis cache/rate limits, jobs/outbox, in-app appointment/follow-up notifications, bounded hosted job runner | Hosted jobs recover and deduplicate; free scheduling and delivery limits are documented |
 | 13 — Monitoring/testing | Run/tool trace dashboard, real aggregate metrics, redacted logs, evaluation cases, full regression and Playwright | CI green; evaluation report contains actual measured outcomes; critical security tests pass |
-| 14 — Deploy & polish | Reproducible native builds, CI/CD, env validation, free-host smoke tests, demo walkthrough, architecture README | Hosted demo and clean builds verified; no secrets, no fake features or unreported limitations |
+| 14 — Release preparation & polish | Reproducible native builds, CI/CD configuration, env validation, smoke-test procedure, demo walkthrough, architecture README | Clean builds and release checks verified; no secrets, no fake features or unreported limitations. Wait for explicit deployment approval after completing the project. |
 
 Keep the scope controlled: one fictional hospital, no real EHR integration, payment collection, voice, medical diagnosis, insurance claim processing or distributed microservices. Do not delay MVP for optional features. The first demo milestone is Phase 6: functional booking via normal UI and confirmed AI action. The full portfolio demo milestone is Phase 14.
 
 ## 17. Cloud-first setup and free deployment
 
 Document exact provider dashboard steps, environment variables, credential sources and verification commands in `docs/CLOUD_SETUP.md`. Use native Vercel and Render builds, separate Neon Free projects for the demo and tests, and native Upstash Redis with verified TLS. Apply Alembic migrations through manual GitHub Actions jobs using direct, environment-scoped Neon connection strings. Connect the running API with a separate pooled runtime DSN. Keep automatic pull-request checks credential-free. Do not install or run Docker, local databases, Redis, or model runtimes for this project. Node and Python may run lightweight, credential-free checks on the developer machine when cloud checks are unavailable.
+
+Use GitHub Actions and real cloud dependencies for development verification. After all development phases are complete and the user explicitly approves deployment, deploy the application and run the hosted web/API smoke checks. Until then, keep Vercel and Render application setup instructions as release preparation.
 
 Environment settings (names may be refined consistently during implementation):
 

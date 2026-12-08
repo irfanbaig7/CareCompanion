@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 from pydantic import PostgresDsn, RedisDsn, ValidationError
 
@@ -22,7 +24,12 @@ def test_test_environment_rejects_demo_database() -> None:
         )
 
 
-def test_postgres_connection_requires_certificate_and_hostname_verification() -> None:
+@pytest.mark.parametrize("ca_file", ["/etc/ssl/certs/ca-certificates.crt", None])
+def test_postgres_connection_requires_certificate_and_hostname_verification(
+    ca_file: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default_paths = SimpleNamespace(cafile=ca_file)
+    monkeypatch.setattr("app.db.database.get_default_verify_paths", lambda: default_paths)
     engine = database_engine(
         "postgresql://database.example.com/carecompanion?sslmode=require&channel_binding=require"
     )
@@ -30,7 +37,7 @@ def test_postgres_connection_requires_certificate_and_hostname_verification() ->
         assert engine.url.drivername == "postgresql+psycopg"
         assert engine.url.query == {
             "sslmode": "verify-full",
-            "sslrootcert": "system",
+            "sslrootcert": ca_file or "system",
             "channel_binding": "require",
         }
     finally:

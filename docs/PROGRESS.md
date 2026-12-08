@@ -2,7 +2,7 @@
 
 ## Phase 1 — Cloud-first foundation (in progress)
 
-The cloud-first repository configuration and credential-free checks are complete. Phase 1 remains open until the hosted migration, readiness and integration test pass.
+The cloud-first repository configuration and credential-free checks are complete. Phase 1 remains open until both cloud migrations and the live database integration test pass in GitHub Actions. Application deployment requires completion of the entire project and explicit user approval.
 
 - Removed the Compose file and generated local-only `.env`. Canceled the WSL installation attempt and Docker installer download, deleted the partial download and cleared the generated Next.js build output after verification. Stopped the project web and API previews. No project Docker, PostgreSQL or Redis service had started. The pre-existing Windows PostgreSQL service remains running.
 - Added the Render Free native Python Blueprint and Vercel setup. The API uses verified TLS for Neon and Upstash. The web shell reports the hosted API status and has no loopback fallback.
@@ -16,7 +16,7 @@ The cloud-first repository configuration and credential-free checks are complete
 | Migration | `alembic upgrade head --sql` passed without credentials. `alembic current --check-heads` is available in the locked Alembic version. No cloud DB was migrated. |
 | Config | GitHub workflow YAML and Render Blueprint YAML parsed. Verified the manual main-branch guards, separated GitHub environments, Free instance type and secret placeholders. |
 
-The user reports that the Neon production/test branches and Upstash Redis have been created. Pending: confirm GitHub environment secrets are set, run `verify-test` and `migrate-demo` on `main`, deploy to Render and Vercel, then verify the live hosted web and API endpoints. Wait for user instructions before starting Phase 2.
+The Neon production/test branches and Upstash Redis have been created. Phase 1 was published to `main` in `4939937`, and [credential-free GitHub CI passed](https://github.com/irfanbaig7/CareCompanion/actions/runs/47996152872). The `carecompanion-test` and `carecompanion-demo` GitHub environments are configured for `main` only, and all required secret names were verified. The [first `verify-test` job](https://github.com/irfanbaig7/CareCompanion/actions/runs/48007965574) failed on PostgreSQL certificate verification before applying the migration. The API now supplies the system CA bundle found by Python to libpq while continuing to require certificate and hostname verification. The demo migration follows only after the test passes.
 
 ## Phase 1 history — Superseded local foundation
 

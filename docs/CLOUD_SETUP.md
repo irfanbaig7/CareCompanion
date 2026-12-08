@@ -1,14 +1,16 @@
 # Phase 1 cloud setup
 
-Use this order to verify Phase 1 on hosted services. Create resources on the listed free plans in your own accounts. Skip any offer to activate paid billing or upgrade a plan. Finish the checks before marking the phase complete.
+Use this order to verify Phase 1 with GitHub Actions, Neon and Upstash. Create resources on the listed free plans in your own accounts. Skip any offer to activate paid billing or upgrade a plan. Finish the two database workflow runs and CI checks before marking Phase 1 complete. Use the Render and Vercel application deployment instructions only after all development is complete and the user explicitly approves deployment.
 
 ## Accounts, resources and settings
 
 1. **Neon**. In the [Neon Console](https://console.neon.tech/), create two Free projects for this app, one for the demo and one for test. In the demo project create database `carecompanion`, and in the test project create `carecompanion_test`. In each project’s **Connect** dialog select the correct database and the migration-capable owner role, and turn connection pooling off to copy the direct DSN. For the Render service, create a dedicated login role `carecompanion_app` using SQL and grant it `CONNECT` on `carecompanion`. Neon roles created through the Console are elevated. In **Connect**, select the runtime role and turn pooling on to assemble its demo DSN. The app forces TLS certificate and hostname verification. The migration enables `vector`. [Neon roles](https://neon.com/docs/manage/roles), [Neon connection security](https://neon.com/docs/connect/connect-securely), [Neon pgvector](https://neon.com/docs/extensions/pgvector).
 2. **Upstash**. In the [Upstash Console](https://console.upstash.com/redis), create one Free Redis database. Copy the native TLS Redis URL from its Redis client connection details. It starts with `rediss://` and includes the access password. Use the native Redis URL in `REDIS_URL` and `TEST_REDIS_URL`. The current integration test only sends `PING`; it can use the same Free instance without reading or writing keys. Add isolation for future Redis tests that use keys before enabling them. [Upstash client setup](https://upstash.com/docs/redis/howto/connect-client), [Upstash pricing](https://upstash.com/pricing/redis).
 3. **GitHub Actions**. In the [repository settings](https://github.com/irfanbaig7/CareCompanion/settings/environments), create environments `carecompanion-test` and `carecompanion-demo`. Restrict them to the repository's `main` branch. Add the secrets below under each environment's **Environment secrets**. Once these workflow files are on `main`, run **Actions → Cloud database → Run workflow**. Use `verify-test` first and `migrate-demo` after it passes. [GitHub Actions secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
-4. **Render**. In the [Render Dashboard](https://dashboard.render.com/), choose **New → Blueprint** and link this repository. Review `render.yaml` and confirm the service instance type is **Free** before deploying. In its **Environment** settings provide `DATABASE_URL` with the pooled demo DSN and `REDIS_URL` with the native TLS Upstash URL. The app listens on Render's `PORT`. Copy its `https://…onrender.com` origin after deployment. [Render Blueprints](https://render.com/docs/blueprint-spec), [Render Free](https://render.com/docs/free).
-5. **Vercel**. In the [Vercel Dashboard](https://vercel.com/dashboard), import this repo into your personal **Hobby** account. Select the Next.js preset, the `apps/web` root directory and Node.js 22.x. Under **Root Directory**, enable **Include source files outside of the Root Directory in the Build Step** for the root npm workspace lockfile. Set the server-only `API_BASE_URL` to the Render HTTPS origin before deploying. [Vercel monorepos](https://vercel.com/docs/monorepos/monorepo-faq), [Vercel Hobby](https://vercel.com/docs/plans/hobby).
+4. **Render, after deployment approval**. In the [Render Dashboard](https://dashboard.render.com/), choose **New → Blueprint** and link this repository. Review `render.yaml` and confirm the service instance type is **Free** before deploying. In its **Environment** settings provide `DATABASE_URL` with the pooled demo DSN and `REDIS_URL` with the native TLS Upstash URL. The app listens on Render's `PORT`. Copy its `https://…onrender.com` origin after deployment. [Render Blueprints](https://render.com/docs/blueprint-spec), [Render Free](https://render.com/docs/free).
+5. **Vercel, after deployment approval**. In the [Vercel Dashboard](https://vercel.com/dashboard), import this repo into your personal **Hobby** account. Select the Next.js preset, the `apps/web` root directory and Node.js 22.x. Under **Root Directory**, enable **Include source files outside of the Root Directory in the Build Step** for the root npm workspace lockfile. Set the server-only `API_BASE_URL` to the Render HTTPS origin before deploying. [Vercel monorepos](https://vercel.com/docs/monorepos/monorepo-faq), [Vercel Hobby](https://vercel.com/docs/plans/hobby).
+
+The repository disables Git-triggered application deployments in the Render Blueprint and Vercel configuration. Review these settings before the explicitly approved release. [Render auto-deploy controls](https://render.com/docs/deploys#configuring-auto-deploys), [Vercel Git configuration](https://vercel.com/docs/project-configuration/git-configuration#gitdeploymentenabled).
 
 | Credential you saved | Dashboard location | Setting to create |
 | --- | --- | --- |
@@ -37,9 +39,13 @@ Supabase and Gemini are planned for later phases. Obtain Supabase values from **
 | Gemini | Free usage and rate limits are model-, region- and account-dependent. Keep billing off, use only a currently eligible model, and send only fictional records. [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing), [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits), [terms](https://ai.google.dev/gemini-api/terms) |
 | GitHub Actions | Standard GitHub-hosted runners are free for public repositories subject to usage limits. Use standard runners and keep artifact and cache usage within included limits. [Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) |
 
-## Verification
+## Phase 1 verification
 
-After `verify-test` and `migrate-demo` pass on `main`, check the deployed URLs. A sleeping Render service may need time to wake on the first request.
+Require passing web/API CI and successful `verify-test` and `migrate-demo` runs on `main`. `verify-test` applies and checks the test migration and uses the FastAPI ASGI test client on the GitHub runner to verify HTTP `200` and true dependency flags with real Neon and Upstash. `migrate-demo` applies and checks the migration on the separate demo database.
+
+## Hosted smoke checks after deployment approval
+
+After both application deployments are approved and live, check the deployed URLs. A sleeping Render service may need time to wake on the first request.
 
 ```powershell
 $ccApiOrigin = 'https://YOUR-API.onrender.com'
