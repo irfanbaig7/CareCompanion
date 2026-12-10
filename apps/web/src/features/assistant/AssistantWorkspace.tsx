@@ -1,9 +1,10 @@
 "use client";
 
+import { MessagesSquare, Plus, Send } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 
-import { Empty, Failure, Field, Loading, Panel, controlClass, primaryClass, secondaryClass } from "../../components/workspace/WorkspaceUI";
+import { Failure, Field, Loading, Panel, controlClass, primaryClass, secondaryClass } from "../../components/workspace/WorkspaceUI";
 import { workspaceRequest, workspaceResponse } from "../../lib/workspace-client";
 import { ApprovalCard, type Approval } from "./ApprovalCard";
 
@@ -184,39 +185,42 @@ export function AssistantWorkspace() {
     }
   }
 
-  return <div className="grid items-start gap-4 xl:grid-cols-[minmax(12rem,16rem)_minmax(0,1fr)] xl:gap-6">
+  return <div className="grid items-start gap-4 xl:grid-cols-[minmax(12rem,15rem)_minmax(0,1fr)] xl:gap-5">
     <Panel title="Conversations">
-      <button className={primaryClass} type="button" disabled={busy} onClick={createThread}>New conversation</button>
+      <button className={primaryClass} type="button" disabled={busy} onClick={createThread}><Plus className="size-4" aria-hidden="true" />New conversation</button>
       <div className="mt-4 max-h-48 space-y-1 overflow-y-auto px-1 xl:max-h-[55dvh]">{threads?.map((row) => <button key={row.id} type="button" aria-pressed={selected === row.id}
-        className={`care-control care-transition w-full px-3 py-2 text-left text-sm wrap-anywhere ${selected === row.id ? "bg-teal-50 font-semibold text-teal-950" : "hover:bg-stone-100"}`}
+        className={`care-control care-transition w-full border px-3 py-2 text-left text-sm wrap-anywhere ${selected === row.id ? "border-accent-edge bg-accent-wash font-semibold text-foreground" : "border-transparent text-secondary hover:bg-surface-raised"}`}
         disabled={busy} onClick={() => selectThread(row.id)}>{row.title}</button>)}</div>
       {!threads && !error && <Loading />}
-      {threads?.length === 0 && <p className="mt-3 text-sm text-stone-600">No conversations yet.</p>}
+      {threads?.length === 0 && <p className="mt-3 text-sm text-muted">No conversations yet.</p>}
     </Panel>
-    <Panel>
-      {!selected && <Empty>Ask about appointments, hospital policies, published documents, bills or support.</Empty>}
+    <Panel className={!selected ? "spatial-highlight" : ""}>
+      {!selected && <div className="grid min-h-60 place-content-center justify-items-center gap-4 text-center">
+        <span className="spatial-icon size-15 text-accent-ink"><MessagesSquare className="size-7" strokeWidth={1.55} aria-hidden="true" /></span>
+        <p className="max-w-[32ch] text-sm leading-relaxed text-secondary">Ask about appointments, hospital policies, published documents, bills or support.</p>
+      </div>}
       {selected && <div className="grid min-w-0 gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-stone-600">Scheduling and support · fictional records only</p>
+        <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted">Scheduling and support · fictional records only</p>
           {!removing ? <button type="button" className={secondaryClass} disabled={busy} onClick={() => setRemoving(true)}>Delete conversation</button> :
-            <div className="flex flex-wrap gap-2"><button className={secondaryClass} type="button" disabled={busy} onClick={remove}>Confirm deletion</button><button className={secondaryClass} type="button" onClick={() => setRemoving(false)}>Keep conversation</button></div>}
+            <div className="flex flex-wrap gap-2"><button className={`${secondaryClass} border-danger-edge text-danger-ink`} type="button" disabled={busy} onClick={remove}>Confirm deletion</button><button className={secondaryClass} type="button" onClick={() => setRemoving(false)}>Keep conversation</button></div>}
         </div>
-        {run?.provider === "fixture" && <p role="status" className="rounded-lg bg-amber-100 p-2 text-sm text-amber-950">Deterministic test fixture</p>}
+        {run?.provider === "fixture" && <p role="status" className="rounded-lg bg-warning-wash p-2 text-sm text-warning-ink">Deterministic test fixture</p>}
         {!messages && !error && <Loading>Loading messages…</Loading>}
-        <ol className="grid gap-3" aria-label="Conversation messages">{messages?.map((entry) => <li key={entry.id} className={entry.role === "user" ? "ml-3 min-w-0 rounded-xl border border-teal-100 bg-teal-50 p-3 sm:ml-12 sm:p-4" : "mr-3 min-w-0 rounded-xl border border-stone-200 bg-stone-50 p-3 sm:mr-12 sm:p-4"}>
-          <span className="text-xs font-semibold text-stone-700">{entry.role === "user" ? "You" : "Care assistant"}</span>
+        <ol className="grid gap-3" aria-label="Conversation messages">{messages?.map((entry) => <li key={entry.id} className={entry.role === "user" ? "ms-5 min-w-0 rounded-[1.125rem] rounded-ee-md border border-accent-edge bg-accent-wash p-3 sm:ms-14 sm:p-4" : "care-record me-5 rounded-es-md p-3 sm:me-14 sm:p-4"}>
+          <span className="text-xs font-semibold text-secondary">{entry.role === "user" ? "You" : "Care assistant"}</span>
           <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed wrap-anywhere">{entry.content}</p>
           {!!entry.citations?.length && <ol className="mt-3 space-y-1 text-xs" aria-label="Sources">
             {entry.citations.map((source, index) => {
               const href = citationHref(source);
               return href && <li key={`${href}-${index}`}>
-                <Link href={href} className="inline-flex min-h-8 items-center font-semibold wrap-anywhere text-teal-900 underline underline-offset-2">[{index + 1}] {source.title}{source.page ? ` · Page ${source.page}` : ""}</Link>
+                <Link href={href} className="inline-flex min-h-8 items-center font-semibold wrap-anywhere text-accent-ink underline underline-offset-2">[{index + 1}] {source.title}{source.page ? ` · Page ${source.page}` : ""}</Link>
               </li>;
             })}
           </ol>}
         </li>)}</ol>
-        {streaming && <p className="rounded-xl bg-stone-100 px-4 py-3 text-sm">{streaming}</p>}
-        {progress && <p role="status" className="text-sm font-medium text-teal-950">{progress}</p>}
-        {run?.tools.filter((tool) => tool.items.length > 0).map((tool, index) => <div className="rounded-lg border border-stone-200 p-3" key={`${tool.name}-${index}`}>
+        {streaming && <p className="rounded-xl bg-surface-raised px-4 py-3 text-sm">{streaming}</p>}
+        {progress && <p role="status" className="text-sm font-medium text-accent-ink">{progress}</p>}
+        {run?.tools.filter((tool) => tool.items.length > 0).map((tool, index) => <div className="rounded-lg border border-edge p-3" key={`${tool.name}-${index}`}>
           <h3 className="mb-2 text-sm font-semibold capitalize">{tool.name.replaceAll("_", " ")}{tool.transport === "mcp" ? " · MCP" : ""}</h3>
           <ul className="space-y-1 text-sm">{tool.items.map((item, index) => <li key={item.id ?? index}>{[item.display_name ?? item.doctor_name, item.specialty, item.starts_at ? dateTime(item.starts_at) : undefined, item.status].filter(Boolean).join(" · ")}</li>)}</ul>
         </div>)}
@@ -234,9 +238,9 @@ export function AssistantWorkspace() {
             await syncRun(run.id, selected);
           } catch (failure) { setError(describe(failure)); }
         }}>Stop request</button>}
-        <form method="post" onSubmit={send} className="grid min-w-0 gap-3 border-t border-stone-200 pt-4">
+        <form method="post" onSubmit={send} className="care-record grid gap-3 p-3 sm:p-4">
           <Field label="Message"><textarea className={controlClass} value={draft} onChange={(event) => setDraft(event.target.value)} rows={3} required maxLength={1800} /></Field>
-          <button type="submit" className={`${primaryClass} w-fit`} disabled={busy || activeRun(run) || !draft.trim()}>{busy ? "Working…" : "Send message"}</button>
+          <button type="submit" className={`${primaryClass} justify-self-end`} disabled={busy || activeRun(run) || !draft.trim()}><Send className="size-4" aria-hidden="true" />{busy ? "Working…" : "Send message"}</button>
         </form>
       </div>}
       {error && <div className="mt-4"><Failure message={error} retry={() => { setError(""); setRetry((value) => value + 1); }} /></div>}

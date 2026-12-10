@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { authenticate, AuthRequestError } from "../../lib/auth-client";
 import { dashboardPath, type UserView } from "../../lib/auth-shared";
+import { primaryClass } from "../workspace/WorkspaceUI";
 
 let inFlight: Promise<UserView> | null = null;
 
@@ -32,14 +33,14 @@ export function SessionRestore() {
     return () => { active = false; };
   }, [retry]);
 
-  if (!error) return <p role="status" className="mt-4 text-sm text-stone-600">Renewing your session…</p>;
+  if (!error) return <p role="status" className="mt-4 text-sm text-muted">Renewing your session…</p>;
 
   return (
     <div className="mt-4 space-y-4 text-sm">
-      <p role="alert" className="text-red-800">{error}</p>
+      <p role="alert" className="text-danger-ink">{error}</p>
       <div className="flex items-center gap-5">
-        <button type="button" onClick={() => { setError(null); setRetry((count) => count + 1); }} className="rounded-lg bg-teal-800 px-4 py-2 font-semibold text-white hover:bg-teal-900">Try again</button>
-        <Link href="/login" className="font-semibold text-teal-800 hover:underline">Sign in</Link>
+        <button type="button" onClick={() => { setError(null); setRetry((count) => count + 1); }} className={primaryClass}>Try again</button>
+        <Link href="/login" className="font-semibold text-accent-ink hover:underline">Sign in</Link>
       </div>
     </div>
   );

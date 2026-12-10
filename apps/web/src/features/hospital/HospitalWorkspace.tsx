@@ -81,7 +81,7 @@ function ActionForm({ submit, label, children, done, reset = true }: {
   return <form method="post" onSubmit={handle} className="grid gap-3" aria-busy={disabled}>
     {children}
     {error && <Failure message={error} />}
-    {success && <p role="status" className="text-sm text-teal-900">Saved.</p>}
+    {success && <p role="status" className="text-sm text-accent-ink">Saved.</p>}
     <button type="submit" className={`${primaryClass} w-fit`} disabled={disabled}>{saving ? "Saving…" : label}</button>
   </form>;
 }
@@ -95,7 +95,7 @@ function Pick<T extends { id: string }>({ name, path, label, display, version = 
       <option value="">{values?.error ?? (values?.data ? `Select ${label.toLowerCase()}` : "Loading…")}</option>
       {values?.data?.items.map((row) => <option value={row.id} key={row.id}>{display(row)}</option>)}
     </select>
-    {values?.data && !values.data.items.length && <span className="text-xs text-stone-600">No options available.</span>}
+    {values?.data && !values.data.items.length && <span className="text-xs text-muted">No options available.</span>}
   </Field>;
 }
 
@@ -128,7 +128,7 @@ function Profile({ version, refresh }: { version: number; refresh: () => void })
   if (!state.data) return <Failure message={state.error ?? "The profile couldn’t be loaded."} retry={refresh} />;
   const patient = state.data;
   return <Panel title={patient.display_name}>
-    <p className="mb-5 text-sm text-stone-600">Patient {patient.patient_number} · {patient.email}</p>
+    <p className="mb-5 text-sm text-muted">Patient {patient.patient_number} · {patient.email}</p>
     <ActionForm label="Save profile" done={refresh} reset={false} submit={(form) => mutation("patients/me", { contact: blankToNull(form, "contact"), date_of_birth: blankToNull(form, "date_of_birth") }, "PATCH")}>
       <Field label="Fictional contact number"><input name="contact" defaultValue={patient.contact ?? ""} className={controlClass} maxLength={32} /></Field>
       <Field label="Fictional birth date"><input name="date_of_birth" defaultValue={patient.date_of_birth ?? ""} className={controlClass} type="date" max={maxDate} /></Field>
@@ -141,9 +141,9 @@ function Patients({ user, version, refresh }: { user: UserView; version: number;
   return <div className="grid gap-5 lg:grid-cols-[1fr_minmax(0,22rem)]">
     <Panel title={user.role === "doctor" ? "Assigned patients" : "Patient directory"}>
       <Results<Patient> path={user.role === "doctor" ? "doctor/patients" : "patients"} version={version} empty="No patients are available in your scope.">
-        {(rows) => <ul className="divide-y divide-stone-100">{rows.map((row) => <li key={row.id} className="grid gap-1 py-3">
-          <p className="font-medium">{row.display_name}</p><p className="break-all text-sm text-stone-600">{row.patient_number} · {row.email}</p>
-          {row.contact && <p className="text-sm text-stone-600">{row.contact}</p>}
+        {(rows) => <ul className="divide-y divide-edge">{rows.map((row) => <li key={row.id} className="grid gap-1 py-3">
+          <p className="font-medium">{row.display_name}</p><p className="break-all text-sm text-muted">{row.patient_number} · {row.email}</p>
+          {row.contact && <p className="text-sm text-muted">{row.contact}</p>}
         </li>)}</ul>}
       </Results>
     </Panel>
@@ -178,9 +178,9 @@ function Doctors({ user, version, refresh }: { user: UserView; version: number; 
     </select></Field>
     <Results<Doctor> key={department} path={department ? `doctors?department_id=${department}` : "doctors"} version={version} empty="No doctors match this directory view.">
     {(rows) => <div className="grid gap-4 lg:grid-cols-2">{rows.map((doctor) => <Panel key={doctor.id} title={doctor.display_name}>
-      <p className="mb-4 text-sm text-stone-600">{doctor.specialty} · {doctor.department}</p>
+      <p className="mb-4 text-sm text-muted">{doctor.specialty} · {doctor.department}</p>
       {user.role === "patient" || user.role === "staff" ? <details>
-        <summary className="mb-3 cursor-pointer font-semibold text-teal-900">View and book availability</summary>
+        <summary className="mb-3 cursor-pointer font-semibold text-accent-ink">View and book availability</summary>
         <BookSlot doctorId={doctor.id} user={user} version={version} refresh={refresh} />
       </details> : <Status value={doctor.active ? "active" : "inactive"} />}
     </Panel>)}</div>}
@@ -191,7 +191,7 @@ function Doctors({ user, version, refresh }: { user: UserView; version: number; 
 function Reschedule({ item, user, version, refresh }: { item: Appointment; user: UserView; version: number; refresh: () => void }) {
   const [selected, setSelected] = useState(item.doctor_id);
   const options = useRemote<Page<Doctor>>("doctors?limit=50", version);
-  return <details className="space-y-3"><summary className="cursor-pointer font-semibold text-teal-900">Reschedule</summary>
+  return <details className="space-y-3"><summary className="cursor-pointer font-semibold text-accent-ink">Reschedule</summary>
     <Field label="Doctor"><select className={controlClass} value={selected} onChange={(event) => setSelected(event.target.value)}>
       <option value={item.doctor_id}>{item.doctor_name}</option>
       {options?.data?.items.filter((doctor) => doctor.id !== item.doctor_id).map((doctor) => <option key={doctor.id} value={doctor.id}>{doctor.display_name}</option>)}
@@ -203,16 +203,16 @@ function Reschedule({ item, user, version, refresh }: { item: Appointment; user:
 function Appointments({ user, version, refresh }: { user: UserView; version: number; refresh: () => void }) {
   const [now] = useState(() => Date.now());
   return <Panel title="Appointment records"><Results<Appointment> path="appointments" version={version} empty="No appointments in your scope.">
-    {(rows) => <ul className="divide-y divide-stone-100">{rows.map((item) => {
+    {(rows) => <ul className="divide-y divide-edge">{rows.map((item) => {
       const future = Date.parse(item.starts_at) > now;
       return <li key={item.id} className="grid gap-3 py-4">
         <div className="flex flex-wrap justify-between gap-3"><div>
           <p className="font-semibold">{user.role === "patient" ? item.doctor_name : item.patient_name}</p>
-          <p className="text-sm text-stone-600">{dateTime(item.starts_at)}{user.role === "staff" ? ` · ${item.doctor_name}` : ""}</p>
+          <p className="text-sm text-muted">{dateTime(item.starts_at)}{user.role === "staff" ? ` · ${item.doctor_name}` : ""}</p>
         </div><Status value={item.status} /></div>
         {item.status === "confirmed" && future && user.role !== "doctor" && <div className="flex flex-wrap items-start gap-5">
           <Reschedule item={item} user={user} version={version} refresh={refresh} />
-          <details><summary className="cursor-pointer text-sm font-semibold text-red-800">Cancel appointment</summary>
+          <details><summary className="cursor-pointer text-sm font-semibold text-danger-ink">Cancel appointment</summary>
             <ActionForm label="Confirm cancellation" done={refresh} submit={() => mutation(`appointments/${item.id}/cancel`, { version: item.version })} />
           </details>
         </div>}
@@ -237,9 +237,9 @@ function Schedule({ version, refresh }: { version: number; refresh: () => void }
   </>;
   return <div className="grid gap-5 lg:grid-cols-[1fr_minmax(0,20rem)]">
     <Panel title="Your schedule"><Results<Slot> path="doctor/slots" version={version} empty="You have no upcoming slots.">
-      {(rows) => <ul className="divide-y divide-stone-100">{rows.map((slot) => <li className="grid gap-2 py-3" key={slot.id}>
+      {(rows) => <ul className="divide-y divide-edge">{rows.map((slot) => <li className="grid gap-2 py-3" key={slot.id}>
         <div className="flex flex-wrap justify-between gap-2"><span>{dateTime(slot.starts_at)} · {dateTime(slot.ends_at)}</span><Status value={slot.active ? "active" : "closed"} /></div>
-        {slot.active && <details><summary className="cursor-pointer font-medium text-teal-900">Change slot</summary>
+        {slot.active && <details><summary className="cursor-pointer font-medium text-accent-ink">Change slot</summary>
           <div className="mt-3 grid gap-3">
             <ActionForm label="Update slot" done={refresh} submit={(form) => mutation(`doctor/slots/${slot.id}`, interval(form), "PATCH")}>{intervalFields(slot)}</ActionForm>
             <ActionForm label="Close slot" done={refresh} submit={() => mutation(`doctor/slots/${slot.id}`, undefined, "DELETE")} />
@@ -255,9 +255,9 @@ function Billing({ user, version, refresh }: { user: UserView; version: number; 
   const [lineCount, setLineCount] = useState(1);
   return <div className="grid gap-5 xl:grid-cols-[1fr_minmax(0,22rem)]">
     <Panel title="Itemized bills"><Results<Bill> path="bills" version={version} empty="No invoices are available.">
-      {(rows) => <div className="divide-y divide-stone-100">{rows.map((bill) => <article key={bill.id} className="grid gap-3 py-3">
+      {(rows) => <div className="divide-y divide-edge">{rows.map((bill) => <article key={bill.id} className="grid gap-3 py-3">
         <div className="flex flex-wrap justify-between gap-2"><p className="break-all font-medium">{bill.bill_number}</p><Status value={bill.status} /></div>
-        <ul className="text-sm text-stone-700">{bill.items.map((item) => <li key={item.id}>{item.description} · {item.quantity} × ₹{item.unit_amount}</li>)}</ul>
+        <ul className="text-sm text-secondary">{bill.items.map((item) => <li key={item.id}>{item.description} · {item.quantity} × ₹{item.unit_amount}</li>)}</ul>
         <p className="font-semibold">Total ₹{bill.total}</p>
         {user.role === "staff" && bill.status !== "void" && <ActionForm label="Update status" reset={false} done={refresh} submit={(form) => mutation(`bills/${bill.id}/status`, { status: value(form, "status") }, "PATCH")}>
           <Field label="Bill status"><select name="status" aria-label="Bill status" defaultValue={bill.status} className={controlClass}>{["unpaid", "partially_paid", "paid", "void"].map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select></Field>
@@ -267,7 +267,7 @@ function Billing({ user, version, refresh }: { user: UserView; version: number; 
     {user.role === "staff" && <Panel title="Create invoice"><ActionForm label="Create invoice" done={refresh} submit={(form) => mutation("bills", {
       patient_id: value(form, "patient_id"), items: form.getAll("description").map((description, i) => ({ description: String(description), quantity: Number(form.getAll("quantity")[i]), unit_amount: String(form.getAll("amount")[i]) })),
     })}><PatientPick version={version} />
-      {Array.from({ length: lineCount }, (_, i) => <fieldset className="grid gap-2 rounded-lg border border-stone-200 p-3" key={i}><legend className="px-1 text-sm font-medium">Item {i + 1}</legend>
+      {Array.from({ length: lineCount }, (_, i) => <fieldset className="grid gap-2 rounded-lg border border-edge p-3" key={i}><legend className="px-1 text-sm font-medium">Item {i + 1}</legend>
         <Field label="Description"><input className={controlClass} name="description" maxLength={120} required /></Field>
         <Field label="Quantity"><input className={controlClass} name="quantity" type="number" defaultValue="1" min="1" max="1000" required /></Field>
         <Field label="Unit amount (INR)"><input className={controlClass} name="amount" type="number" min="0" max="9999999.99" step="0.01" required /></Field>
@@ -286,12 +286,12 @@ function TicketThread({ id, user, version, refresh }: { id: string; user: UserVi
   const transitions: Record<string, string[]> = { open: ["in_progress", "resolved"], in_progress: ["open", "resolved"], resolved: ["in_progress", "closed"], closed: [] };
   return <div className="space-y-3 pt-3">
     <div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold wrap-anywhere">{item.subject}</h3><Status value={item.status} /></div>
-    <p className="whitespace-pre-wrap text-sm wrap-anywhere text-stone-700">{item.description}</p>
-    <ul className="grid gap-2 text-sm text-stone-700">{item.events?.map((entry) => <li key={entry.id} className="rounded-lg bg-stone-100 p-3 wrap-anywhere">{entry.note}</li>)}</ul>
+    <p className="whitespace-pre-wrap text-sm wrap-anywhere text-secondary">{item.description}</p>
+    <ul className="grid gap-2 text-sm text-secondary">{item.events?.map((entry) => <li key={entry.id} className="rounded-lg bg-surface-raised p-3 wrap-anywhere">{entry.note}</li>)}</ul>
     {item.status !== "closed" && <ActionForm label="Send reply" done={refresh} submit={(form) => mutation(`tickets/${item.id}/events`, { note: value(form, "note") })}>
       <Field label="Reply"><textarea className={controlClass} name="note" rows={2} required maxLength={1200} /></Field>
     </ActionForm>}
-    {user.role === "staff" && item.status !== "closed" && <div className="grid gap-3 border-t border-stone-200 pt-3">
+    {user.role === "staff" && item.status !== "closed" && <div className="grid gap-3 border-t border-edge pt-3">
       <ActionForm label={item.assigned_to === user.id ? "Clear assignment" : "Assign to me"} done={refresh} submit={() => mutation(`tickets/${item.id}`, { assigned_to: item.assigned_to === user.id ? null : user.id }, "PATCH")} />
       <ActionForm label="Update ticket" reset={false} done={refresh} submit={(form) => mutation(`tickets/${item.id}`, { status: value(form, "status"), priority: value(form, "priority") }, "PATCH")}>
         <Field label="Ticket status"><select className={controlClass} name="status" aria-label="Ticket status" defaultValue={item.status}>{[item.status, ...transitions[item.status]].map((status) => <option key={status}>{status}</option>)}</select></Field>
@@ -308,8 +308,8 @@ function Support({ user, version, refresh, selectedTicket }: { user: UserView; v
       <TicketThread id={selectedTicket} user={user} version={version} refresh={refresh} />
     </Panel></div>}
     <Panel title="Ticket inbox"><Results<Ticket> path="tickets" version={version} empty="No support tickets yet.">
-      {(rows) => <div className="divide-y divide-stone-100">{rows.map((item) => <section key={item.id} className="py-3">
-        <button type="button" aria-expanded={open === item.id} onClick={() => setOpen((current) => current === item.id ? undefined : item.id)} className="care-control flex w-full flex-wrap items-center justify-between gap-2 px-2 text-left font-semibold text-teal-900">
+      {(rows) => <div className="divide-y divide-edge">{rows.map((item) => <section key={item.id} className="py-3">
+        <button type="button" aria-expanded={open === item.id} onClick={() => setOpen((current) => current === item.id ? undefined : item.id)} className="care-control flex w-full flex-wrap items-center justify-between gap-2 px-2 text-left font-semibold text-accent-ink">
           <span className="min-w-0 wrap-anywhere">{item.subject}</span><Status value={item.status} />
         </button>
         {open === item.id && item.id !== selectedTicket && <TicketThread id={item.id} user={user} version={version} refresh={refresh} />}
@@ -333,7 +333,7 @@ function Administration({ version, refresh }: { version: number; refresh: () => 
         <Field label="Department name"><input name="name" className={controlClass} maxLength={100} required /></Field>
       </ActionForm>
       <div className="mt-5"><Results<Department> path="departments" version={version} empty="No departments yet.">
-        {(rows) => <ul className="divide-y divide-stone-100">{rows.map((row) => <li className="flex flex-wrap items-center justify-between gap-3 py-2" key={row.id}><span>{row.name}</span><ActionForm label={row.active ? "Deactivate" : "Activate"} done={refresh} submit={() => mutation(`admin/departments/${row.id}`, { name: row.name, active: !row.active }, "PATCH")} /></li>)}</ul>}
+        {(rows) => <ul className="divide-y divide-edge">{rows.map((row) => <li className="flex flex-wrap items-center justify-between gap-3 py-2" key={row.id}><span>{row.name}</span><ActionForm label={row.active ? "Deactivate" : "Activate"} done={refresh} submit={() => mutation(`admin/departments/${row.id}`, { name: row.name, active: !row.active }, "PATCH")} /></li>)}</ul>}
       </Results></div>
     </Panel>
     <Panel title="Provision staff account"><ActionForm label="Create account" done={refresh} submit={(form) => mutation("admin/users", { ...person(form), role: value(form, "role") })}>
@@ -345,7 +345,7 @@ function Administration({ version, refresh }: { version: number; refresh: () => 
       <Field label="Specialty"><input className={controlClass} name="specialty" maxLength={120} required /></Field>
     </ActionForm></Panel>
     <Panel title="Operational accounts"><Results<Account> path="admin/users" version={version} empty="No operational accounts yet.">
-      {(rows) => <ul className="divide-y divide-stone-100">{rows.map((account) => <li className="grid gap-2 py-3" key={account.id}>
+      {(rows) => <ul className="divide-y divide-edge">{rows.map((account) => <li className="grid gap-2 py-3" key={account.id}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>{account.display_name}</span>
           <div className="flex flex-wrap gap-2"><Status value={account.role} /><Status value={account.active ? "active" : "disabled"} /></div>

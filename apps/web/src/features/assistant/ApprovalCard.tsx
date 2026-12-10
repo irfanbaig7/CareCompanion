@@ -48,22 +48,22 @@ export function ApprovalCard({ approval, onChange }: {
     }
   }
 
-  return <article className="grid gap-2 rounded-lg border border-teal-200 bg-teal-50/40 p-4" aria-label={appointment ? "Appointment proposal" : "Support proposal"}>
+  return <article className="grid gap-2 rounded-lg border border-accent-edge bg-accent-wash/40 p-4" aria-label={appointment ? "Appointment proposal" : "Support proposal"}>
     <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">{label}</h3><Status value={approval.status} /></div>
-    {approval.payload.current_start && <p className="text-sm text-stone-700">Current: {approval.payload.current_doctor} · {dateTime(approval.payload.current_start)}</p>}
-    {approval.payload.starts_at && <p className="text-sm text-stone-700">Proposed: {approval.payload.doctor_name} · {dateTime(approval.payload.starts_at)}</p>}
-    {(approval.payload.title || approval.payload.subject) && <p className="break-words text-sm font-semibold text-stone-900">{approval.payload.title || approval.payload.subject}</p>}
-    {approval.payload.description && <p className="whitespace-pre-wrap break-words text-sm text-stone-700">{approval.payload.description}</p>}
+    {approval.payload.current_start && <p className="text-sm text-secondary">Current: {approval.payload.current_doctor} · {dateTime(approval.payload.current_start)}</p>}
+    {approval.payload.starts_at && <p className="text-sm text-secondary">Proposed: {approval.payload.doctor_name} · {dateTime(approval.payload.starts_at)}</p>}
+    {(approval.payload.title || approval.payload.subject) && <p className="break-words text-sm font-semibold text-foreground">{approval.payload.title || approval.payload.subject}</p>}
+    {approval.payload.description && <p className="whitespace-pre-wrap break-words text-sm text-secondary">{approval.payload.description}</p>}
     {approval.status === "pending" && <>
-      <p className="text-sm text-stone-600">Confirm by {dateTime(approval.expires_at)}.</p>
+      <p className="text-sm text-muted">Confirm by {dateTime(approval.expires_at)}.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={primaryClass} disabled={saving} onClick={() => decide("approve")}>Confirm action</button>
         <button type="button" className={secondaryClass} disabled={saving} onClick={() => decide("reject")}>Reject proposal</button>
       </div>
     </>}
-    {approval.status === "executed" && approval.appointment_id && <Link href="/dashboard/patient/appointments" className="text-sm font-semibold text-teal-900 underline">View appointment record</Link>}
-    {approval.status === "executed" && approval.ticket_id && <Link href={`/dashboard/patient/support?ticket=${approval.ticket_id}`} className="text-sm font-semibold text-teal-900 underline">View support ticket</Link>}
-    {approval.status === "failed" && <p role="status" className="text-sm text-stone-700">The action could not be completed. Request a new proposal if you still want to proceed.</p>}
+    {approval.status === "executed" && approval.appointment_id && <Link href="/dashboard/patient/appointments" className="text-sm font-semibold text-accent-ink underline">View appointment record</Link>}
+    {approval.status === "executed" && approval.ticket_id && <Link href={`/dashboard/patient/support?ticket=${approval.ticket_id}`} className="text-sm font-semibold text-accent-ink underline">View support ticket</Link>}
+    {approval.status === "failed" && <p role="status" className="text-sm text-secondary">The action could not be completed. Request a new proposal if you still want to proceed.</p>}
     {error && <Failure message={error} />}
   </article>;
 }

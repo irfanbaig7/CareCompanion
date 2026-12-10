@@ -24,11 +24,11 @@ export function LogoutButton() {
   }
 
   return (
-    <div>
+    <div className="shrink-0">
       <button type="button" onClick={logout} disabled={disabled} className={secondaryClass}>
         {busy ? "Signing out…" : "Sign out"}
       </button>
-      {message && <p role="alert" className="mt-2 text-sm text-red-800">{message}</p>}
+      {message && <p role="alert" className="mt-2 text-sm text-danger-ink">{message}</p>}
     </div>
   );
 }

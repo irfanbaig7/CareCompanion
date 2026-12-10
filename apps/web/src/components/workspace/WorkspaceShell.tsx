@@ -1,21 +1,23 @@
 "use client";
 
-import { Menu } from "lucide-react";
+import { Menu, X } from "lucide-react";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { roleLabels, type UserView } from "../../lib/auth-shared";
 import { useClientReady } from "../../lib/use-client-ready";
 import { LogoutButton } from "../auth/LogoutButton";
+import { CareBrand } from "./CareBrand";
 import { secondaryClass } from "./WorkspaceUI";
-import { linksFor, workspaceIcon as WorkspaceIcon, type Section } from "./navigation";
+import { linksFor, sections, type Section } from "./navigation";
 
 function Navigation({ user, section, close }: { user: UserView; section: Section; close?: () => void }) {
-  return <nav aria-label="Workspace navigation" className="space-y-0.5">
+  return <nav aria-label="Workspace navigation" className="grid gap-1">
     {linksFor(user.role).map(({ section: item, title, href, icon: Icon }) => (
       <Link key={item} href={href} onClick={close} aria-current={item === section ? "page" : undefined}
-        className={`care-transition flex min-h-11 items-center gap-3 rounded-lg border-s-2 px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-teal-700 lg:min-h-9 ${item === section ? "border-teal-700 bg-teal-50 font-semibold text-teal-950" : "border-transparent text-stone-700 hover:bg-stone-100"}`}>
-        <Icon className="size-4 shrink-0" aria-hidden="true" />{title}
+        className="spatial-nav-link care-transition flex min-h-11 items-center gap-2.5 rounded-2xl border border-transparent px-2 py-1.5 text-sm font-medium text-secondary hover:bg-surface-raised">
+        <span className="spatial-icon size-8"><Icon className="size-4" strokeWidth={1.65} aria-hidden="true" /></span>
+        <span className="min-w-0 wrap-break-word">{title}</span>
       </Link>
     ))}
   </nav>;
@@ -25,39 +27,50 @@ export function WorkspaceShell({ user, section, title, children }: {
   user: UserView; section: Section; title: string; children: ReactNode;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const ready = useClientReady();
-  return <div className="min-h-dvh bg-stone-50 lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)]">
-    <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-30 focus:rounded-lg focus:bg-white focus:p-3">Skip to content</a>
-    <aside className="hidden border-r border-stone-200 bg-white px-4 py-5 lg:block">
-      <div className="sticky top-5 max-h-[calc(100dvh-2.5rem)] space-y-6 overflow-y-auto px-1">
-        <Link href="/" className="flex items-center gap-3 px-2 text-sm font-bold text-teal-950">
-          <span className="grid size-9 place-items-center rounded-lg bg-teal-800 text-white"><WorkspaceIcon className="size-5" aria-hidden="true" /></span>
-          CareCompanion
-        </Link>
-        <Navigation user={user} section={section} />
-      </div>
-    </aside>
-    <div className="min-w-0">
-      <header className="flex min-h-16 flex-wrap items-center gap-3 border-b border-stone-200 bg-white px-4 py-2 sm:px-6 lg:px-8">
-        <div className="relative lg:hidden">
-          <button type="button" disabled={!ready} aria-expanded={menuOpen} aria-controls="mobile-workspace-menu"
+  const SectionIcon = sections[section].icon;
+  return <div className="spatial-frame">
+    <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-xl focus:bg-canvas focus:p-3">Skip to content</a>
+    <header className="spatial-bar relative z-20 mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 p-2.5 sm:px-4 lg:mb-4">
+      <div className="hidden shrink-0 sm:block"><CareBrand /></div>
+      <div className="relative lg:hidden" onKeyDown={(event) => {
+        if (event.key === "Escape" && menuOpen) {
+          setMenuOpen(false);
+          menuButton.current?.focus();
+        }
+      }}>
+        <button ref={menuButton} type="button" disabled={!ready} aria-expanded={menuOpen} aria-controls="mobile-workspace-menu"
             onClick={() => setMenuOpen((open) => !open)}
             className={secondaryClass}>
-            <Menu className="size-4" aria-hidden="true" /> Menu
-          </button>
-          <div id="mobile-workspace-menu" hidden={!menuOpen}
-            className="care-surface absolute z-20 mt-2 max-h-[75dvh] w-64 max-w-[85vw] overflow-y-auto p-2">
-            <Navigation user={user} section={section} close={() => setMenuOpen(false)} />
+          {menuOpen ? <X className="size-4" aria-hidden="true" /> : <Menu className="size-4" aria-hidden="true" />} Menu
+        </button>
+        <div id="mobile-workspace-menu" hidden={!menuOpen}
+          className="spatial-menu absolute start-0 z-20 mt-3 max-h-[75dvh] w-64 max-w-[calc(100vw-3rem)] overflow-y-auto p-2">
+          <div className="mb-2 px-2 sm:hidden"><CareBrand /></div>
+          <Navigation user={user} section={section} close={() => setMenuOpen(false)} />
+        </div>
+      </div>
+      <div className="ms-auto flex min-w-0 flex-1 items-center justify-end gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span aria-hidden="true" className="spatial-icon hidden size-9 text-sm font-semibold text-accent-ink md:grid">{user.display_name.trim().slice(0, 1).toUpperCase()}</span>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold">{user.display_name}</p>
+            <p className="text-xs text-muted">{roleLabels[user.role]} workspace</p>
           </div>
         </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold text-stone-900">{user.display_name}</p>
-          <p className="text-xs text-stone-600">{roleLabels[user.role]} workspace</p>
-        </div>
         <LogoutButton />
-      </header>
-      <main id="main-content" className="mx-auto max-w-360 px-4 pt-6 pb-12 sm:px-6 lg:px-8 lg:pt-8">
-        <h1 className="mb-6 text-3xl leading-tight font-semibold tracking-tight wrap-break-word text-stone-950 sm:text-4xl">{title}</h1>
+      </div>
+    </header>
+    <div className="spatial-layout">
+      <aside className="spatial-dock hidden p-2 lg:block">
+        <Navigation user={user} section={section} />
+      </aside>
+      <main id="main-content" tabIndex={-1} className="spatial-window spatial-content">
+        {section !== "overview" && <div className="mb-5 flex min-w-0 items-center gap-3 sm:mb-7 sm:gap-4">
+          <span className="spatial-icon size-11 text-accent-ink sm:size-13"><SectionIcon className="size-5 sm:size-6" strokeWidth={1.65} aria-hidden="true" /></span>
+          <h1 className="spatial-heading">{title}</h1>
+        </div>}
         {children}
       </main>
     </div>

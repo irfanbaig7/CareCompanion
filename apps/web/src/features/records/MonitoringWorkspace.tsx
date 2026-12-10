@@ -58,8 +58,8 @@ function MetricsPanel({ revision, refresh }: { revision: number; refresh: () => 
             ["Runs with token counts", displayNumber(metrics.data.token_samples)],
             ["Input tokens", displayNumber(metrics.data.input_tokens)],
             ["Output tokens", displayNumber(metrics.data.output_tokens)],
-          ].map(([label, value]) => <div className="rounded-lg border border-stone-200 p-3" key={label}>
-            <dt className="text-sm text-stone-600">{label}</dt><dd className="font-semibold tabular-nums text-stone-950">{value}</dd>
+          ].map(([label, value]) => <div className="rounded-lg border border-edge p-3" key={label}>
+            <dt className="text-sm text-muted">{label}</dt><dd className="font-semibold tabular-nums text-foreground">{value}</dd>
           </div>)}
         </dl>
         {Object.keys(metrics.data.approval_counts).length > 0 && <div className="mt-4">
@@ -81,7 +81,7 @@ function RunDetails({ id, revision, refresh }: { id: string; revision: number; r
   const run = state.data;
   return <div className="min-w-0">
     <Panel title="Run trace">
-      <p className="mb-3 break-all text-xs text-stone-600">{run.id}</p>
+      <p className="mb-3 break-all text-xs text-muted">{run.id}</p>
       <dl className="mb-5 grid gap-3 text-sm sm:grid-cols-2">
         <div><dt>Status</dt><dd><Status value={run.status} /></dd></div>
         <div><dt>Model</dt><dd className="break-words">{run.model}</dd></div>
@@ -95,12 +95,12 @@ function RunDetails({ id, revision, refresh }: { id: string; revision: number; r
         {run.error_code && <div><dt>Error</dt><dd>{run.error_code.replaceAll("_", " ")}</dd></div>}
       </dl>
       <h3 className="mb-2 font-semibold">Tool calls</h3>
-      {run.tools.length ? <ul className="divide-y divide-stone-200">
+      {run.tools.length ? <ul className="divide-y divide-edge">
         {run.tools.map((tool) => <li className="flex flex-wrap items-center gap-2 py-2 text-sm" key={tool.id}>
           <span className="break-words font-medium">{tool.name}</span>
           <Status value={tool.status} />
-          {tool.transport === "mcp" && <span className="text-xs font-semibold text-teal-900">MCP</span>}
-          <span className="text-stone-600">{latency(tool.latency_ms)}</span>
+          {tool.transport === "mcp" && <span className="text-xs font-semibold text-accent-ink">MCP</span>}
+          <span className="text-muted">{latency(tool.latency_ms)}</span>
         </li>)}
       </ul> : <Empty>This run has no recorded tool calls.</Empty>}
     </Panel>
@@ -117,11 +117,11 @@ function RunHistory({ revision, refresh }: { revision: number; refresh: () => vo
       {!state ? <Loading>Loading runs…</Loading> : state.error !== undefined
         ? <Failure message={state.error} retry={refresh} /> : <>
           {!state.data.items.length && <Empty>No assistant runs recorded.</Empty>}
-          <ul className="divide-y divide-stone-200">
+          <ul className="divide-y divide-edge">
             {state.data.items.map((run) => <li key={run.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
               <div className="min-w-0">
                 <p className="break-words text-sm font-medium">{run.model} <Status value={run.status} /></p>
-                <p className="text-xs text-stone-600">{dateTime(run.created_at)}</p>
+                <p className="text-xs text-muted">{dateTime(run.created_at)}</p>
               </div>
               <button className={secondaryClass} type="button" onClick={() => setSelected(run.id)} aria-pressed={run.id === selected}>View trace</button>
             </li>)}
@@ -140,11 +140,11 @@ function AuditHistory({ revision, refresh }: { revision: number; refresh: () => 
     {!state ? <Loading>Loading audit events…</Loading> : state.error !== undefined
       ? <Failure message={state.error} retry={refresh} /> : <>
         {!state.data.items.length && <Empty>No audit events recorded.</Empty>}
-        <ul className="divide-y divide-stone-200">
+        <ul className="divide-y divide-edge">
           {state.data.items.map((entry) => <li className="py-2 text-sm" key={entry.id}>
             <div className="flex flex-wrap items-center justify-between gap-2"><p className="break-words font-semibold">{entry.action}</p><Status value={entry.outcome} /></div>
-            <p className="text-stone-600">{dateTime(entry.created_at)}{entry.entity_type ? ` · ${entry.entity_type}` : ""}</p>
-            {entry.request_id && <p className="break-all text-xs text-stone-600">Request {entry.request_id}</p>}
+            <p className="text-muted">{dateTime(entry.created_at)}{entry.entity_type ? ` · ${entry.entity_type}` : ""}</p>
+            {entry.request_id && <p className="break-all text-xs text-muted">Request {entry.request_id}</p>}
           </li>)}
         </ul>
         <Pagination page={page} limit={state.data.limit} total={state.data.total} change={setPage} />
@@ -164,18 +164,18 @@ function EvaluationPanel() {
   }
 
   return <Panel title="Regression evaluations">
-    <p className="mb-3 text-sm text-stone-700">Run deterministic checks against fictional cases using the application’s rules.</p>
+    <p className="mb-3 text-sm text-secondary">Run deterministic checks against fictional cases using the application’s rules.</p>
     <button className={primaryClass} type="button" disabled={result.busy} onClick={run}>{result.busy ? "Running evaluations…" : "Run evaluations"}</button>
     {result.error && <div className="mt-3"><Failure message={result.error} /></div>}
     {result.data && <div className="mt-4 space-y-3">
       <p role="status" className="text-sm font-semibold">{result.data.passed} of {result.data.total} passed. {result.data.critical_passed} of {result.data.critical_total} critical checks passed.</p>
-      {result.data.scope && <p className="text-sm text-stone-600">{result.data.scope}</p>}
+      {result.data.scope && <p className="text-sm text-muted">{result.data.scope}</p>}
       <details>
-        <summary className="cursor-pointer font-medium text-teal-900">View individual results</summary>
+        <summary className="cursor-pointer font-medium text-accent-ink">View individual results</summary>
         <ul className="mt-2 grid gap-2 sm:grid-cols-2">
-          {result.data.checks.map((check) => <li className="flex flex-wrap items-center gap-2 rounded-lg border border-stone-200 p-2 text-sm" key={check.id}>
+          {result.data.checks.map((check) => <li className="flex flex-wrap items-center gap-2 rounded-lg border border-edge p-2 text-sm" key={check.id}>
             <span className="break-words">{check.id}</span><Status value={check.passed ? "passed" : "failed"} />
-            {check.critical && <span className="text-xs text-stone-600">Critical</span>}
+            {check.critical && <span className="text-xs text-muted">Critical</span>}
           </li>)}
         </ul>
       </details>

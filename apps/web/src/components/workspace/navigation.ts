@@ -29,8 +29,6 @@ const navigation: Record<Role, Section[]> = {
   admin: ["overview", "administration", "doctors", "policies", "monitoring", "notifications", "account"],
 };
 
-export const workspaceIcon = Activity;
-
 export function linksFor(role: Role) {
   return navigation[role].map((section) => ({
     section,

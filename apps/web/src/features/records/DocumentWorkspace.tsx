@@ -56,12 +56,12 @@ function DocumentUpload({ refresh }: { refresh: () => void }) {
             {patients.data.items.map((patient) => <option key={patient.id} value={patient.id}>{patient.display_name} · {patient.patient_number}</option>)}
           </select></Field>
           <Field label="Discharge PDF"><input type="file" name="file" accept="application/pdf,.pdf" className={controlClass} required /></Field>
-          <label className="flex items-start gap-2 text-sm text-stone-800">
-            <input type="checkbox" required className="mt-0.5 accent-teal-700" />
+          <label className="flex items-start gap-2 text-sm text-secondary">
+            <input type="checkbox" required className="mt-0.5 accent-accent" />
             <span>I confirm this file contains fictional patient information only.</span>
           </label>
           {action.error && <Failure message={action.error} />}
-          {action.success && <p role="status" className="text-sm text-teal-900">{action.success}</p>}
+          {action.success && <p role="status" className="text-sm text-accent-ink">{action.success}</p>}
           <button className={primaryClass} type="submit" disabled={action.busy}>{action.busy ? "Uploading…" : "Upload PDF"}</button>
         </form> : <Empty>Assign this clinician to a patient before uploading a document.</Empty>}
         <Pagination page={page} change={setPage} total={patients.data.total} limit={patients.data.limit} />
@@ -102,7 +102,7 @@ function SourcePdf({ id, filename, sourcePage }: { id: string; filename: string;
         <a className={secondaryClass} href={result.url} download={filename}>Download PDF</a>
         <a className={secondaryClass} href={`${result.url}#page=${sourcePage ?? 1}`} target="_blank" rel="noreferrer">Open PDF in a new tab</a>
       </div>
-      <iframe key={sourcePage ?? 1} src={`${result.url}#page=${sourcePage ?? 1}`} title="Original discharge PDF" className="h-[32rem] w-full rounded-lg border border-stone-200" />
+      <iframe key={sourcePage ?? 1} src={`${result.url}#page=${sourcePage ?? 1}`} title="Original discharge PDF" className="h-[32rem] w-full rounded-lg border border-edge" />
     </> : result?.error ? <Failure message={result.error} retry={() => {
       setResult(undefined);
       setRetry((value) => value + 1);
@@ -141,7 +141,7 @@ function ReviewForm({ document, onSave, busy }: {
   }
 
   return <form className="space-y-3" onSubmit={save}>
-    <p className="text-sm text-stone-700">Compare each field with the original before saving. Preserve the source wording for instructions and leave undocumented fields empty.</p>
+    <p className="text-sm text-secondary">Compare each field with the original before saving. Preserve the source wording for instructions and leave undocumented fields empty.</p>
     <Field label="Document title"><input className={controlClass} name="title" defaultValue={summary?.title ?? ""} maxLength={200} /></Field>
     <div className="grid gap-3 sm:grid-cols-2">
       <Field label="Discharge date"><input className={controlClass} name="discharge_date" type="date" defaultValue={summary?.discharge_date ?? ""} /></Field>
@@ -166,11 +166,11 @@ function SummaryReadOnly({ summary, setSourcePage }: { summary: Summary; setSour
     ["Department", summary.department],
     ["Contact", summary.contact],
   ];
-  return <div className="space-y-4 text-sm text-stone-800">
+  return <div className="space-y-4 text-sm text-secondary">
     {summary.title && <p className="font-semibold">{summary.title}</p>}
     {summary.plain_language && <p className="whitespace-pre-wrap break-words leading-relaxed">{summary.plain_language}</p>}
     <dl className="grid gap-3 sm:grid-cols-2">{fields.filter(([, value]) => value).map(([label, value]) =>
-      <div key={label}><dt className="text-stone-600">{label}</dt><dd className="break-words font-medium">{value}</dd></div>,
+      <div key={label}><dt className="text-muted">{label}</dt><dd className="break-words font-medium">{value}</dd></div>,
     )}</dl>
     {summary.instructions.length > 0 && <div>
       <h3 className="mb-2 font-semibold">Original instructions</h3>
@@ -179,7 +179,7 @@ function SummaryReadOnly({ summary, setSourcePage }: { summary: Summary; setSour
     {summary.source_pages.length > 0 && <div className="flex flex-wrap gap-2">
       {summary.source_pages.map((page) => <button className={secondaryClass} key={page} type="button" onClick={() => setSourcePage(page)}>View source page {page}</button>)}
     </div>}
-    {summary.published_at && <p className="text-stone-600">Published {dateTime(summary.published_at)}</p>}
+    {summary.published_at && <p className="text-muted">Published {dateTime(summary.published_at)}</p>}
   </div>;
 }
 
@@ -215,26 +215,26 @@ function DocumentDetails({ id, doctor, firstPage, revision, refresh }: {
     <div className="min-w-0"><SourcePdf id={id} filename={document.filename} sourcePage={sourcePage} /></div>
     <div className="min-w-0">
       <Panel title={doctor ? "Clinician review" : "Reviewed discharge summary"}>
-        <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-stone-600">
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted">
           <Status value={document.status} />
           <span>{document.page_count ? `${document.page_count} PDF pages` : document.filename}</span>
         </div>
-        {document.error_code === "unreadable_pdf" && <p className="mb-3 text-sm text-stone-700">This PDF has no readable text. Review the original and enter the documented details manually.</p>}
+        {document.error_code === "unreadable_pdf" && <p className="mb-3 text-sm text-secondary">This PDF has no readable text. Review the original and enter the documented details manually.</p>}
         {document.error_code && document.error_code !== "unreadable_pdf" && <Failure message={`Extraction status: ${document.error_code.replaceAll("_", " ")}.`} />}
         {action.error && <div className="mb-3"><Failure message={action.error} retry={refresh} /></div>}
-        {action.success && <p role="status" className="mb-3 text-sm text-teal-900">{action.success}</p>}
+        {action.success && <p role="status" className="mb-3 text-sm text-accent-ink">{action.success}</p>}
         {extractable && <button className={primaryClass} type="button" disabled={action.busy} onClick={() => mutate("extract")}>{staleExtraction ? "Retry stalled extraction" : "Extract draft"}</button>}
         {doctor && document.status === "processing" && <button className={secondaryClass} type="button" onClick={() => {
           setNow(Date.now());
           refresh();
         }}>Check extraction status</button>}
         {editing && <ReviewForm key={document.version} document={document} busy={!!action.busy} onSave={(data) => mutate("summary", data)} />}
-        {editing && summary?.review_status === "reviewed" && <form className="mt-5 space-y-3 border-t border-stone-200 pt-4" onSubmit={(event) => {
+        {editing && summary?.review_status === "reviewed" && <form className="mt-5 space-y-3 border-t border-edge pt-4" onSubmit={(event) => {
           event.preventDefault();
           void mutate("publish");
         }}>
-          <label className="flex items-start gap-2 text-sm text-stone-800">
-            <input type="checkbox" required className="mt-0.5 accent-teal-700" />
+          <label className="flex items-start gap-2 text-sm text-secondary">
+            <input type="checkbox" required className="mt-0.5 accent-accent" />
             <span>I reviewed the saved summary against the source PDF and approve it for the patient.</span>
           </label>
           <button type="submit" className={primaryClass} disabled={action.busy}>Publish reviewed document</button>
@@ -263,13 +263,13 @@ export function DocumentWorkspace({ doctor, documentId, sourcePage }: {
         {!records ? <Loading>Loading documents…</Loading> : records.error !== undefined
           ? <Failure message={records.error} retry={refresh} /> : <>
             {!records.data.items.length && <Empty>{doctor ? "No documents are available for your assigned patients." : "Your reviewed discharge documents will appear here after publication."}</Empty>}
-            <ul className="divide-y divide-stone-200">
+            <ul className="divide-y divide-edge">
               {records.data.items.map((document) => <li key={document.id} className="flex flex-wrap items-center justify-between gap-2 py-3 first:pt-0">
                 <div>
-                  <Link href={`${base}?document=${document.id}`} aria-current={document.id === documentId ? "true" : undefined} className="break-all text-sm font-semibold text-teal-900 underline-offset-4 hover:underline">
+                  <Link href={`${base}?document=${document.id}`} aria-current={document.id === documentId ? "true" : undefined} className="break-all text-sm font-semibold text-accent-ink underline-offset-4 hover:underline">
                     {document.summary?.title ?? document.filename}
                   </Link>
-                  <p className="text-xs text-stone-600">{dateTime(document.created_at)}</p>
+                  <p className="text-xs text-muted">{dateTime(document.created_at)}</p>
                 </div>
                 <Status value={document.status} />
               </li>)}

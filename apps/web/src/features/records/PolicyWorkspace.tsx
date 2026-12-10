@@ -31,17 +31,17 @@ function PolicyDetailsPanel({ policyId, chunkId, admin, revision, refresh }: {
   const { data } = state;
   const sources = data.source ? [data.source] : (data.sources ?? []);
   return <Panel title={data.title}>
-    <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-stone-600">
+    <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted">
       <span>Version {data.version}</span><Status value={data.status} />
       {data.effective_at && <span>Effective {dateTime(data.effective_at)}</span>}
     </div>
     {data.error_code && <Failure message={`Policy indexing status: ${data.error_code.replaceAll("_", " ")}.`} />}
     {sources.length > 0 ? <div className="space-y-3">
-      {sources.map((source) => <article key={source.id} className="rounded-lg border border-stone-200 bg-stone-50 p-4">
+      {sources.map((source) => <article key={source.id} className="rounded-lg border border-edge bg-surface-inset p-4">
         {sourceLocation(source) && <h3 className="mb-1 text-sm font-semibold">{sourceLocation(source)}</h3>}
-        <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-stone-800">{source.text}</p>
+        <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-secondary">{source.text}</p>
       </article>)}
-    </div> : <p className="text-sm text-stone-600">{data.chunk_count} indexed sections</p>}
+    </div> : <p className="text-sm text-muted">{data.chunk_count} indexed sections</p>}
   </Panel>;
 }
 
@@ -106,7 +106,7 @@ function PolicyUpload({ complete }: { complete: () => void }) {
       <Field label="Effective date and time (optional)"><input className={controlClass} name="effective_at" type="datetime-local" /></Field>
       <Field label="Policy file"><input className={controlClass} name="file" type="file" accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown" required /></Field>
       {state.error && <Failure message={state.error} />}
-      {state.success && <p role="status" className="text-sm text-teal-900">{state.success}</p>}
+      {state.success && <p role="status" className="text-sm text-accent-ink">{state.success}</p>}
       <button type="submit" className={primaryClass} disabled={state.busy}>{state.busy ? "Uploading…" : "Upload policy"}</button>
     </form>
   </Panel>;
@@ -140,14 +140,14 @@ export function PolicyWorkspace({ role, policyId, chunkId }: {
       <Panel title={admin ? "Policy library" : "Published policies"}>
         {admin && <button type="button" className={`${secondaryClass} mb-3`} onClick={refresh}>Refresh policies</button>}
         {action.error && <Failure message={action.error} />}
-        {action.success && <p role="status" className="mb-2 text-sm text-teal-900">{action.success}</p>}
+        {action.success && <p role="status" className="mb-2 text-sm text-accent-ink">{action.success}</p>}
         {!policies ? <Loading>Loading policies…</Loading> : policies.error !== undefined
           ? <Failure message={policies.error} retry={refresh} /> : <>
             {!policies.data.items.length && <Empty>{admin ? "No policy versions have been uploaded." : "No policies are published for your workspace."}</Empty>}
-            <ul className="divide-y divide-stone-200">
+            <ul className="divide-y divide-edge">
               {policies.data.items.map((policy) => <li key={policy.id} className="space-y-2 py-3 first:pt-0">
-                <Link href={`${base}?policy=${policy.id}`} className="text-sm font-semibold text-teal-900 underline-offset-4 hover:underline" aria-current={policy.id === policyId ? "true" : undefined}>{policy.title}</Link>
-                <div className="flex flex-wrap items-center gap-2 text-sm text-stone-600">
+                <Link href={`${base}?policy=${policy.id}`} className="text-sm font-semibold text-accent-ink underline-offset-4 hover:underline" aria-current={policy.id === policyId ? "true" : undefined}>{policy.title}</Link>
+                <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
                   <span>Version {policy.version}</span><Status value={policy.status} />
                   {admin && <span>{policy.audience === "all" ? "All roles" : policy.audience === "patient" ? "Patients" : "Care team"}</span>}
                 </div>

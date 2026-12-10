@@ -1,5 +1,11 @@
 # Progress
 
+## Spatial UI local preview
+
+- Redesigned the four role workspaces, authentication screens, and assistant with floating navigation, frosted panels, electric-blue controls, and a locally bundled architectural backdrop. Forms, record views, status indicators, and confirmation controls share the same dark palette.
+- Chromium checked 33 role sections and the four overviews at 360, 768, 1024, and 1440 CSS pixels. Live dashboard totals matched the existing API. The mobile menu passed keyboard dismissal and focus restoration, and the assistant opened and deleted a synthetic test conversation through the UI.
+- Frontend lint, type checks, and the production build passed. The preview runs at `http://localhost:3000` with the existing API and cloud services. Reduced-transparency settings retain solid panels with the same dark palette.
+
 ## Final application regression — December 10, 2026
 
 - The expanded API suite and focused follow-ups passed 38 distinct backend cases, including integration with isolated Neon, Upstash, live Gemini, and private Supabase. The follow-ups verified unsigned MCP actor denial, visit completion rules, and recovery from a Gemini connection timeout before a request is sent. Ruff lint and format and mypy passed. The npm runtime audit reported zero advisories.

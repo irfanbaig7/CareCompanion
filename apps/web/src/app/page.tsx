@@ -1,7 +1,8 @@
-import { Activity, CalendarDays, FileText, ShieldCheck } from "lucide-react";
+import { ArrowRight, CalendarDays, FileText, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 
+import { CareBrand, CareSymbol } from "../components/workspace/CareBrand";
 import { primaryClass, secondaryClass } from "../components/workspace/WorkspaceUI";
 import { readHealth } from "../lib/health";
 
@@ -23,10 +24,10 @@ async function ServiceStatus() {
   const health = await readHealth();
 
   return (
-    <p role="status" className="flex items-center gap-3 text-sm text-stone-700">
+    <p role="status" className="flex items-center gap-3 text-sm text-secondary">
       <span
         aria-hidden="true"
-        className={`size-2.5 shrink-0 rounded-full ${health === "ready" ? "bg-teal-600" : "bg-amber-600"}`}
+        className={`size-2 shrink-0 rounded-full ${health === "ready" ? "bg-success-ink" : "bg-warning-ink"}`}
       />
       {healthLabels[health]}
     </p>
@@ -35,40 +36,39 @@ async function ServiceStatus() {
 
 export default function Home() {
   return (
-    <>
-      <header className="border-b border-stone-200 bg-white">
-        <div className="mx-auto flex max-w-320 items-center justify-between gap-4 px-4 py-3 sm:px-8">
-          <span className="flex items-center gap-3 font-semibold text-teal-950">
-            <span className="grid size-9 place-items-center rounded-lg bg-teal-800 text-white"><Activity className="size-5" aria-hidden="true" /></span>CareCompanion
-          </span>
-          <span className="text-sm text-stone-600">Fictional demo</span>
-        </div>
+    <div className="spatial-frame flex min-h-dvh max-w-320 flex-col gap-3 sm:gap-4">
+      <header className="spatial-bar flex items-center justify-between gap-4 px-4 py-2 sm:px-5">
+        <CareBrand />
+        <span className="text-end text-xs text-muted sm:text-sm">Fictional demo</span>
       </header>
-      <main className="mx-auto grid max-w-320 items-center gap-8 px-4 py-12 sm:px-8 md:grid-cols-[1.15fr_minmax(0,1fr)] lg:gap-16 lg:py-24">
-        <div className="min-w-0">
-          <h1 className="max-w-xl text-4xl leading-tight font-semibold tracking-tight text-balance sm:text-6xl">Hospital care coordination</h1>
-          <p className="mt-5 max-w-lg text-base leading-relaxed text-stone-700 sm:text-lg">
+      <main className="spatial-window spatial-content grid flex-1 items-center gap-6 md:grid-cols-[1.1fr_minmax(0,1fr)] lg:gap-10">
+        <div className="min-w-0 py-2 md:py-6">
+          <h1 className="spatial-heading max-w-[13ch] text-balance md:text-[clamp(3.25rem,5.6vw,5.5rem)]">Hospital care coordination</h1>
+          <p className="mt-4 max-w-[37ch] leading-relaxed text-secondary sm:mt-5 sm:text-lg">
             Book visits, share reviewed discharge records, and coordinate day-to-day hospital work in one workspace.
           </p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
-            <Link href="/login" className={primaryClass}>Sign in</Link>
+            <Link href="/login" className={primaryClass}>Sign in<ArrowRight className="size-4" aria-hidden="true" /></Link>
             <Link href="/register" className={secondaryClass}>Create a patient account</Link>
           </div>
         </div>
-        <section className="care-surface overflow-hidden" aria-labelledby="workspace-summary">
-          <div className="border-b border-teal-100 bg-teal-50 p-5 sm:p-6">
-            <h2 id="workspace-summary" className="text-lg font-semibold text-teal-950">Care workspace</h2>
-            <p className="mt-1 text-sm text-stone-700">Patients, doctors, staff, and administrators</p>
+        <section className="care-surface spatial-highlight p-4 sm:p-6" aria-labelledby="workspace-summary">
+          <div className="hidden sm:block"><CareSymbol /></div>
+          <div className="px-2">
+            <h2 id="workspace-summary" className="text-lg font-semibold">Care workspace</h2>
+            <p className="mt-1 text-sm text-muted">Patients, doctors, staff, and administrators</p>
           </div>
-          <ul className="divide-y divide-stone-200 px-5 sm:px-6">
-            {workspaceAreas.map(({ icon: Icon, label }) => <li key={label} className="flex items-center gap-3 py-4 text-sm font-medium text-stone-800"><Icon className="size-5 shrink-0 text-teal-800" aria-hidden="true" />{label}</li>)}
+          <ul className="mt-4 grid gap-2">
+            {workspaceAreas.map(({ icon: Icon, label }) => <li key={label} className="care-record flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-secondary">
+              <span className="spatial-icon size-8 text-accent-ink"><Icon className="size-4" strokeWidth={1.65} aria-hidden="true" /></span>{label}
+            </li>)}
           </ul>
-          <div className="border-t border-stone-200 bg-stone-50 px-5 py-4 sm:px-6">
+          <div className="mt-4 border-t border-edge px-2 pt-4">
             <h3 className="mb-2 text-sm font-semibold">Service status</h3>
-            <Suspense fallback={<p role="status" className="text-sm text-stone-600">Checking the API…</p>}><ServiceStatus /></Suspense>
+            <Suspense fallback={<p role="status" className="text-sm text-muted">Checking the API…</p>}><ServiceStatus /></Suspense>
           </div>
         </section>
       </main>
-    </>
+    </div>
   );
 }

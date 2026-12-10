@@ -38,8 +38,8 @@ export function AuthForm({ mode, expired = false }: { mode: "login" | "register"
 
   return (
     <>
-      {registration && <p className="mt-3 text-sm leading-relaxed text-stone-600">Create a patient account with fictional demo information.</p>}
-      {expired && <p role="status" className="mt-3 text-sm text-stone-700">Your session expired. Sign in to continue.</p>}
+      {registration && <p className="mt-3 text-sm leading-relaxed text-muted">Create a patient account with fictional demo information.</p>}
+      {expired && <p role="status" className="mt-3 text-sm text-secondary">Your session expired. Sign in to continue.</p>}
       <form method="post" className="mt-6 space-y-5" onSubmit={submit} aria-busy={disabled}>
         {registration && (
           <label className="block text-sm font-medium">
@@ -54,16 +54,16 @@ export function AuthForm({ mode, expired = false }: { mode: "login" | "register"
         <label className="block text-sm font-medium">
           Password
           <input className={inputStyle} name="password" type="password" autoComplete={registration ? "new-password" : "current-password"} required minLength={registration ? 12 : 1} maxLength={128} disabled={disabled} aria-describedby={registration ? "password-help" : undefined} />
-          {registration && <span id="password-help" className="mt-2 block text-xs font-normal text-stone-600">Use at least 12 characters.</span>}
+          {registration && <span id="password-help" className="mt-2 block text-xs font-normal text-muted">Use at least 12 characters.</span>}
         </label>
-        {message && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p>}
+        {message && <p role="alert" className="rounded-lg bg-danger-wash px-3 py-2 text-sm text-danger-ink">{message}</p>}
         <button type="submit" disabled={disabled} className={`w-full ${primaryClass}`}>
           {busy ? (registration ? "Creating account…" : "Signing in…") : (registration ? "Create account" : "Sign in")}
         </button>
       </form>
-      <p className="mt-6 text-sm text-stone-600">
+      <p className="mt-6 text-sm text-muted">
         {registration ? "Already registered? " : "Need a patient account? "}
-        <Link href={registration ? "/login" : "/register"} className="font-semibold text-teal-800 underline-offset-4 hover:underline">
+        <Link href={registration ? "/login" : "/register"} className="font-semibold text-accent-ink underline-offset-4 hover:underline">
           {registration ? "Sign in" : "Register"}
         </Link>
       </p>

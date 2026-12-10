@@ -11,7 +11,8 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body className="min-h-dvh bg-stone-50 font-sans text-stone-950 antialiased">
+      <body className="relative isolate min-h-dvh font-sans text-foreground antialiased">
+        <div className="spatial-background" aria-hidden="true" />
         {children}
       </body>
     </html>

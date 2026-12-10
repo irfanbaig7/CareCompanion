@@ -35,7 +35,7 @@ export function NotificationWorkspace({ role }: { role: Role }) {
     <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 className="text-lg font-semibold">Your inbox</h2>
-        <p className="text-sm text-stone-600">Reminders appear when you open this inbox.</p>
+        <p className="text-sm text-muted">Reminders appear when you open this inbox.</p>
       </div>
       {!!data?.data?.unread && <button type="button" className={secondaryClass} onClick={() => read()} disabled={action.busy}>Mark all as read</button>}
     </div>
@@ -43,16 +43,16 @@ export function NotificationWorkspace({ role }: { role: Role }) {
     {!data ? <Loading>Loading notifications…</Loading> : data.error !== undefined
       ? <Failure message={data.error} retry={refresh} /> : <>
         {data.data.items.length ? <>
-          <p className="mb-2 text-sm font-medium text-stone-700">{data.data.unread} unread</p>
-          <ul className="divide-y divide-stone-200">
+          <p className="mb-2 text-sm font-medium text-secondary">{data.data.unread} unread</p>
+          <ul className="divide-y divide-edge">
             {data.data.items.map((notice) => <li key={notice.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
               <div className="min-w-0 space-y-1">
-                <p className={`break-words text-sm ${notice.read_at ? "text-stone-700" : "font-semibold text-stone-950"}`}>{notice.message}</p>
-                <p className="text-xs text-stone-600">{notice.type === "follow_up_reminder"
+                <p className={`break-words text-sm ${notice.read_at ? "text-secondary" : "font-semibold text-foreground"}`}>{notice.message}</p>
+                <p className="text-xs text-muted">{notice.type === "follow_up_reminder"
                   ? followUpDay.format(new Date(notice.due_at)) : dateTime(notice.due_at)}</p>
-                {notice.type === "appointment_reminder" && role !== "admin" && <Link className="text-sm text-teal-900 underline" href={`/dashboard/${role}/appointments`}>Open appointments</Link>}
+                {notice.type === "appointment_reminder" && role !== "admin" && <Link className="text-sm text-accent-ink underline" href={`/dashboard/${role}/appointments`}>Open appointments</Link>}
                 {notice.type === "follow_up_reminder" && notice.target_id && (role === "patient" || role === "doctor") &&
-                  <Link className="text-sm text-teal-900 underline" href={`/dashboard/${role}/documents?document=${notice.target_id}`}>View discharge document</Link>}
+                  <Link className="text-sm text-accent-ink underline" href={`/dashboard/${role}/documents?document=${notice.target_id}`}>View discharge document</Link>}
               </div>
               {notice.read_at ? <Status value="read" /> : <button type="button" className={secondaryClass} onClick={() => read(notice.id)} disabled={action.busy}>Mark as read</button>}
             </li>)}
