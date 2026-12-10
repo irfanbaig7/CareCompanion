@@ -11,17 +11,21 @@ from uuid import UUID, uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
 from pydantic import SecretStr
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
 from app.core.settings import load_settings
 from app.db.database import database_engine
 from app.main import create_app
+from app.modules.assistant.approval_flow import graph
+from app.modules.assistant.coordinator import checkpointer
 from app.modules.assistant.models import Approval
-from app.modules.auth.models import Role
+from app.modules.assistant.routes import snapshot
+from app.modules.auth.models import LoginSession, Role
 from app.modules.auth.seed import demo_email, seed_demo_accounts
 from app.modules.hospital.models import Slot
 from app.modules.hospital.seed import seed_hospital
+from app.modules.operations.models import ReminderJob
 
 pytestmark = [
     pytest.mark.integration,
@@ -218,6 +222,7 @@ async def test_assistant_persists_read_and_requires_owned_idempotent_approval(
     assert direct.status_code == 202, direct.text
     read = await user.get(f"runs/{direct.json()['id']}")
     assert read.json()["provider"] == "fixture" and read.json()["tools"][0]["items"]
+    assert read.json()["tools"][0]["transport"] == "mcp"
     slot = workspace.slots[-1]
     response = await user.change(
         f"conversations/{thread}/runs",
@@ -239,9 +244,13 @@ async def test_assistant_persists_read_and_requires_owned_idempotent_approval(
     assert (await user.change(route, decision | {"payload_hash": "0" * 64})).status_code == 409
     confirmed = await user.change(route, decision)
     assert confirmed.status_code == 200 and confirmed.json()["status"] == "executed", confirmed.text
+    with checkpointer(workspace.engine) as saver:
+        resumed = graph(saver).get_state({"configurable": {"thread_id": f"approval:{run_id}"}})
+    assert resumed.values["result"] == "executed" and not resumed.next
     retried = await user.change(route, decision)
     assert retried.json()["appointment_id"] == confirmed.json()["appointment_id"]
     assert (await user.get("appointments")).json()["total"] == 1
+
     response = await user.change(
         f"conversations/{thread}/runs",
         {"message": f'fixture tool propose_booking {{"slot_id": "{workspace.slots[0]}"}}'},
@@ -257,3 +266,94 @@ async def test_assistant_persists_read_and_requires_owned_idempotent_approval(
     )
     assert expired.json()["status"] == "expired"
     assert (await user.get("appointments")).json()["total"] == 1
+
+
+async def test_multi_intent_graph_uses_scoped_records_and_persists_state(
+    workspace: Workspace,
+) -> None:
+    user = workspace.patient
+    conversation = await user.change("conversations", {"title": "Fictional service check"})
+    thread = conversation.json()["id"]
+    request = await user.change(
+        f"conversations/{thread}/runs", {"message": "Show my bills and support tickets."}
+    )
+    assert request.status_code == 202, request.text
+    run_id = request.json()["id"]
+    run = await user.get(f"runs/{run_id}")
+    assert run.json()["status"] == "completed", run.text
+    messages = (await user.get(f"conversations/{thread}/messages")).json()
+    assert "no bills on your account" in messages[-1]["content"]
+    assert "no support tickets on your account" in messages[-1]["content"]
+    with Session(workspace.engine) as db:
+        checkpoint = db.scalar(
+            text("SELECT COUNT(*) FROM checkpoints WHERE thread_id = :thread"),
+            {"thread": run_id},
+        )
+    assert checkpoint
+    actor = (await user.get("auth/me")).json()
+    actor_id = UUID(actor["id"])
+    with Session(workspace.engine) as db:
+        session_id = db.scalar(select(LoginSession.id).where(LoginSession.user_id == actor_id))
+    assert session_id is not None
+    assert snapshot(workspace.engine, UUID(run_id), actor_id, session_id) is not None
+    assert (await user.change("auth/logout", {})).status_code == 204
+    assert snapshot(workspace.engine, UUID(run_id), actor_id, session_id) is None
+
+
+async def test_notification_lease_recovery_and_cancellation(workspace: Workspace) -> None:
+    patient, other = workspace.patient, workspace.other
+    upcoming = workspace.slots[0]
+    with Session(workspace.engine) as db, db.begin():
+        slot = db.get(Slot, UUID(upcoming))
+        assert slot is not None
+        slot.starts_at = datetime.now(UTC) + timedelta(minutes=25)
+        slot.ends_at = slot.starts_at + timedelta(minutes=20)
+    booked = await patient.change("appointments", {"slot_id": upcoming})
+    assert booked.status_code == 201
+    appointment = booked.json()
+    with Session(workspace.engine) as db, db.begin():
+        job = db.scalar(select(ReminderJob).where(ReminderJob.target_id == UUID(appointment["id"])))
+        assert job is not None and job.status == "pending"
+        job.status = "running"
+        job.attempts = 1
+        job.lease_until = datetime.now(UTC) - timedelta(minutes=1)
+        job.lease_token = uuid4()
+    assert (await other.get("notifications")).json()["items"] == []
+    inbox = (await patient.get("notifications")).json()
+    assert inbox["delivery"] == "on_access" and inbox["unread"] == 1
+    alert = inbox["items"][0]
+    assert alert["target_id"] == appointment["id"]
+    assert (await patient.get("notifications")).json()["items"] == [alert]
+    path = f"notifications/{alert['id']}/read"
+    assert (await other.change(path, {})).status_code == 404
+    assert (await patient.change(path, {})).json() == {"updated": 1}
+    assert (await patient.change(path, {})).json() == {"updated": 0}
+    cancelled = await patient.change(
+        f"appointments/{appointment['id']}/cancel", {"version": appointment["version"]}
+    )
+    assert cancelled.status_code == 200
+    assert (await patient.get("notifications")).json()["items"] == []
+
+
+async def test_doctor_and_staff_can_finalize_only_started_visits(workspace: Workspace) -> None:
+    slot_ids = workspace.slots[:2]
+    booked = [
+        await workspace.patient.change("appointments", {"slot_id": slot_id}) for slot_id in slot_ids
+    ]
+    assert all(response.status_code == 201 for response in booked)
+    first, second = [response.json()["id"] for response in booked]
+    complete = f"appointments/{first}/complete"
+    missed = f"appointments/{second}/no-show"
+    assert (await workspace.doctor.change(complete, {"version": 1})).status_code == 409
+    assert (await workspace.patient.change(missed, {"version": 1})).status_code == 403
+    with Session(workspace.engine) as db, db.begin():
+        for slot_id in slot_ids:
+            slot = db.get(Slot, UUID(slot_id))
+            assert slot is not None
+            slot.starts_at = datetime.now(UTC) - timedelta(hours=2)
+            slot.ends_at = slot.starts_at + timedelta(minutes=30)
+    completed = await workspace.doctor.change(complete, {"version": 1})
+    no_show = await workspace.staff.change(missed, {"version": 1})
+    assert completed.status_code == 200 and completed.json()["status"] == "completed"
+    assert no_show.status_code == 200 and no_show.json()["status"] == "no_show"
+    assert (await workspace.doctor.change(complete, {"version": 2})).status_code == 409

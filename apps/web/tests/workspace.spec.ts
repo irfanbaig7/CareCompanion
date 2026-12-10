@@ -15,7 +15,7 @@ async function login(page: Page) {
 test("mobile navigation finds real availability and books a hospital slot", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
-  await page.getByText("Menu", { exact: true }).click();
+  await page.getByRole("banner").getByRole("button", { name: "Menu", exact: true }).click();
   await page.getByRole("navigation", { name: "Workspace navigation" }).filter({ visible: true }).getByRole("link", { name: "Doctor directory" }).click();
   await expect(page.getByRole("heading", { name: "Doctor directory" })).toBeVisible();
   await expect(page.getByLabel("Filter by department").locator("option", { hasText: `General Medicine ${cohort}` })).toHaveCount(1);

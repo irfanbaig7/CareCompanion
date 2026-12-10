@@ -4,7 +4,8 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { Empty, Failure, Field, Loading, Pagination, Panel, Status, controlClass, primaryClass, secondaryClass } from "../../components/workspace/WorkspaceUI";
 import type { UserView } from "../../lib/auth-shared";
-import { workspaceRequest, type Page } from "../../lib/workspace-client";
+import { useClientReady } from "../../lib/use-client-ready";
+import { workspaceRequest, workspaceResponse, type Page } from "../../lib/workspace-client";
 
 export type HospitalSection = "patients" | "doctors" | "appointments" | "schedule" | "billing" | "support" | "administration";
 type Patient = { id: string; patient_number: string; display_name: string; email: string; date_of_birth: string | null; contact: string | null };
@@ -22,20 +23,21 @@ const value = (form: FormData, name: string) => String(form.get(name) ?? "");
 const blankToNull = (form: FormData, name: string) => value(form, name).trim() || null;
 const today = () => new Date().toISOString().slice(0, 10);
 
-function useRemote<T>(path: string, version = 0) {
+function useRemote<T>(path: string, version = 0, keepPrevious = false) {
   const key = `${path}:${version}`;
-  const [snapshot, setSnapshot] = useState<{ key: string; data?: T; error?: string }>();
+  const [snapshot, setSnapshot] = useState<{ key: string; path: string; data?: T; error?: string }>();
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
     workspaceRequest<T>("hospital", path, { signal: controller.signal }).then((data) => {
-      if (!controller.signal.aborted) setSnapshot({ key, data });
+      if (!controller.signal.aborted) setSnapshot({ key, path, data });
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setSnapshot({ key, error: message(error) });
+      if (!controller.signal.aborted) setSnapshot({ key, path, error: message(error) });
     });
     return () => controller.abort();
   }, [path, key]);
-  return snapshot?.key === key ? snapshot : undefined;
+  return snapshot?.key === key || (keepPrevious && snapshot?.path === path && snapshot.data)
+    ? snapshot : undefined;
 }
 
 function Results<T>({ path, version, empty, children }: {
@@ -55,6 +57,7 @@ function ActionForm({ submit, label, children, done, reset = true }: {
   submit: (data: FormData) => Promise<unknown>; label: string; children?: ReactNode; done: () => void; reset?: boolean;
 }) {
   const [saving, setSaving] = useState(false);
+  const disabled = !useClientReady() || saving;
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   async function handle(event: FormEvent<HTMLFormElement>) {
@@ -75,18 +78,18 @@ function ActionForm({ submit, label, children, done, reset = true }: {
       setSaving(false);
     }
   }
-  return <form onSubmit={handle} className="grid gap-3" aria-busy={saving}>
+  return <form method="post" onSubmit={handle} className="grid gap-3" aria-busy={disabled}>
     {children}
     {error && <Failure message={error} />}
     {success && <p role="status" className="text-sm text-teal-900">Saved.</p>}
-    <button type="submit" className={`${primaryClass} w-fit`} disabled={saving}>{saving ? "Saving…" : label}</button>
+    <button type="submit" className={`${primaryClass} w-fit`} disabled={disabled}>{saving ? "Saving…" : label}</button>
   </form>;
 }
 
 function Pick<T extends { id: string }>({ name, path, label, display, version = 0 }: {
   name: string; path: string; label: string; display: (row: T) => string; version?: number;
 }) {
-  const values = useRemote<Page<T>>(`${path}?limit=50`, version);
+  const values = useRemote<Page<T>>(`${path}${path.includes("?") ? "&" : "?"}limit=50`, version);
   return <Field label={label}>
     <select className={controlClass} name={name} required disabled={!values?.data?.items.length}>
       <option value="">{values?.error ?? (values?.data ? `Select ${label.toLowerCase()}` : "Loading…")}</option>
@@ -96,7 +99,20 @@ function Pick<T extends { id: string }>({ name, path, label, display, version = 
   </Field>;
 }
 
-const patientPick = (version: number) => <Pick<Patient> name="patient_id" path="patients" label="Patient" display={(p) => p.display_name} version={version} />;
+function PatientPick({ version }: { version: number }) {
+  const [input, setInput] = useState("");
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(input.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [input]);
+  const path = query ? `patients?query=${encodeURIComponent(query)}` : "patients";
+  return <>
+    <Field label="Find patient"><input className={controlClass} type="search" value={input}
+      onChange={(event) => setInput(event.target.value)} maxLength={100} /></Field>
+    <Pick<Patient> name="patient_id" path={path} label="Patient" display={(patient) => patient.display_name} version={version} />
+  </>;
+}
 const personFields = <>
   <Field label="Name"><input className={controlClass} name="display_name" required maxLength={100} /></Field>
   <Field label="Email"><input className={controlClass} name="email" type="email" required /></Field>
@@ -107,7 +123,7 @@ const mutation = (path: string, data?: unknown, method: "POST" | "PATCH" | "DELE
 
 function Profile({ version, refresh }: { version: number; refresh: () => void }) {
   const [maxDate] = useState(today);
-  const state = useRemote<Patient>("patients/me", version);
+  const state = useRemote<Patient>("patients/me", version, true);
   if (!state) return <Loading />;
   if (!state.data) return <Failure message={state.error ?? "The profile couldn’t be loaded."} retry={refresh} />;
   const patient = state.data;
@@ -135,7 +151,7 @@ function Patients({ user, version, refresh }: { user: UserView; version: number;
       <Panel title="Register a fictional patient"><ActionForm label="Register patient" done={refresh} submit={(form) => mutation("patients", person(form))}>{personFields}</ActionForm></Panel>
       <Panel title="Assign care"><ActionForm label="Assign doctor" done={refresh} submit={(form) => mutation("admin/care-assignments", {
         patient_id: value(form, "patient_id"), doctor_id: value(form, "doctor_id"), active: true,
-      })}>{patientPick(version)}<Pick<Doctor> name="doctor_id" path="doctors" label="Doctor" display={(doctor) => doctor.display_name} /></ActionForm></Panel>
+      })}><PatientPick version={version} /><Pick<Doctor> name="doctor_id" path="doctors" label="Doctor" display={(doctor) => doctor.display_name} /></ActionForm></Panel>
     </div>}
   </div>;
 }
@@ -147,7 +163,7 @@ function BookSlot({ doctorId, user, version, refresh, appointment }: { doctorId:
     return mutation("appointments", { slot_id, patient_id: blankToNull(form, "patient_id"), reason: blankToNull(form, "reason") });
   }}>
     <Pick<Slot> name="slot_id" path={`doctors/${doctorId}/slots`} label="Available time" display={(slot) => dateTime(slot.starts_at)} version={version} />
-    {user.role === "staff" && !appointment && patientPick(version)}
+    {user.role === "staff" && !appointment && <PatientPick version={version} />}
     {!appointment && <Field label="Scheduling note (optional)"><input className={controlClass} name="reason" maxLength={240} /></Field>}
   </ActionForm>;
 }
@@ -244,13 +260,13 @@ function Billing({ user, version, refresh }: { user: UserView; version: number; 
         <ul className="text-sm text-stone-700">{bill.items.map((item) => <li key={item.id}>{item.description} · {item.quantity} × ₹{item.unit_amount}</li>)}</ul>
         <p className="font-semibold">Total ₹{bill.total}</p>
         {user.role === "staff" && bill.status !== "void" && <ActionForm label="Update status" reset={false} done={refresh} submit={(form) => mutation(`bills/${bill.id}/status`, { status: value(form, "status") }, "PATCH")}>
-          <Field label="Bill status"><select name="status" defaultValue={bill.status} className={controlClass}>{["unpaid", "partially_paid", "paid", "void"].map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select></Field>
+          <Field label="Bill status"><select name="status" aria-label="Bill status" defaultValue={bill.status} className={controlClass}>{["unpaid", "partially_paid", "paid", "void"].map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select></Field>
         </ActionForm>}
       </article>)}</div>}
     </Results></Panel>
     {user.role === "staff" && <Panel title="Create invoice"><ActionForm label="Create invoice" done={refresh} submit={(form) => mutation("bills", {
       patient_id: value(form, "patient_id"), items: form.getAll("description").map((description, i) => ({ description: String(description), quantity: Number(form.getAll("quantity")[i]), unit_amount: String(form.getAll("amount")[i]) })),
-    })}>{patientPick(version)}
+    })}><PatientPick version={version} />
       {Array.from({ length: lineCount }, (_, i) => <fieldset className="grid gap-2 rounded-lg border border-stone-200 p-3" key={i}><legend className="px-1 text-sm font-medium">Item {i + 1}</legend>
         <Field label="Description"><input className={controlClass} name="description" maxLength={120} required /></Field>
         <Field label="Quantity"><input className={controlClass} name="quantity" type="number" defaultValue="1" min="1" max="1000" required /></Field>
@@ -262,40 +278,46 @@ function Billing({ user, version, refresh }: { user: UserView; version: number; 
   </div>;
 }
 
-function TicketThread({ item, user, version, refresh }: { item: Ticket; user: UserView; version: number; refresh: () => void }) {
-  const state = useRemote<Ticket>(`tickets/${item.id}`, version);
+function TicketThread({ id, user, version, refresh }: { id: string; user: UserView; version: number; refresh: () => void }) {
+  const state = useRemote<Ticket>(`tickets/${id}`, version, true);
+  if (!state) return <Loading>Loading ticket history…</Loading>;
+  if (!state.data) return <Failure message={state.error ?? "The ticket is unavailable."} retry={refresh} />;
+  const item = state.data;
   const transitions: Record<string, string[]> = { open: ["in_progress", "resolved"], in_progress: ["open", "resolved"], resolved: ["in_progress", "closed"], closed: [] };
   return <div className="space-y-3 pt-3">
-    <p className="text-sm text-stone-700">{item.description}</p>
-    {!state ? <Loading>Loading ticket history…</Loading> : state.error ? <Failure message={state.error} retry={refresh} /> :
-      <ul className="grid gap-2 text-sm text-stone-700">{state.data?.events?.map((entry) => <li key={entry.id} className="rounded-lg bg-stone-100 p-2">{entry.note}</li>)}</ul>}
+    <div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold wrap-anywhere">{item.subject}</h3><Status value={item.status} /></div>
+    <p className="whitespace-pre-wrap text-sm wrap-anywhere text-stone-700">{item.description}</p>
+    <ul className="grid gap-2 text-sm text-stone-700">{item.events?.map((entry) => <li key={entry.id} className="rounded-lg bg-stone-100 p-3 wrap-anywhere">{entry.note}</li>)}</ul>
     {item.status !== "closed" && <ActionForm label="Send reply" done={refresh} submit={(form) => mutation(`tickets/${item.id}/events`, { note: value(form, "note") })}>
       <Field label="Reply"><textarea className={controlClass} name="note" rows={2} required maxLength={1200} /></Field>
     </ActionForm>}
     {user.role === "staff" && item.status !== "closed" && <div className="grid gap-3 border-t border-stone-200 pt-3">
       <ActionForm label={item.assigned_to === user.id ? "Clear assignment" : "Assign to me"} done={refresh} submit={() => mutation(`tickets/${item.id}`, { assigned_to: item.assigned_to === user.id ? null : user.id }, "PATCH")} />
       <ActionForm label="Update ticket" reset={false} done={refresh} submit={(form) => mutation(`tickets/${item.id}`, { status: value(form, "status"), priority: value(form, "priority") }, "PATCH")}>
-        <Field label="Status"><select className={controlClass} name="status" defaultValue={item.status}>{[item.status, ...transitions[item.status]].map((status) => <option key={status}>{status}</option>)}</select></Field>
+        <Field label="Ticket status"><select className={controlClass} name="status" aria-label="Ticket status" defaultValue={item.status}>{[item.status, ...transitions[item.status]].map((status) => <option key={status}>{status}</option>)}</select></Field>
         <Field label="Priority"><select className={controlClass} name="priority" defaultValue={item.priority}><option>normal</option><option>high</option></select></Field>
       </ActionForm>
     </div>}
   </div>;
 }
 
-function Support({ user, version, refresh }: { user: UserView; version: number; refresh: () => void }) {
+function Support({ user, version, refresh, selectedTicket }: { user: UserView; version: number; refresh: () => void; selectedTicket?: string }) {
   const [open, setOpen] = useState<string>();
   return <div className="grid gap-5 lg:grid-cols-[1fr_minmax(0,22rem)]">
+    {selectedTicket && <div className="lg:col-span-2"><Panel title="Ticket details">
+      <TicketThread id={selectedTicket} user={user} version={version} refresh={refresh} />
+    </Panel></div>}
     <Panel title="Ticket inbox"><Results<Ticket> path="tickets" version={version} empty="No support tickets yet.">
       {(rows) => <div className="divide-y divide-stone-100">{rows.map((item) => <section key={item.id} className="py-3">
-        <button type="button" aria-expanded={open === item.id} onClick={() => setOpen((current) => current === item.id ? undefined : item.id)} className="flex w-full flex-wrap items-center justify-between gap-2 text-left font-semibold text-teal-900">
-          {item.subject}<Status value={item.status} />
+        <button type="button" aria-expanded={open === item.id} onClick={() => setOpen((current) => current === item.id ? undefined : item.id)} className="care-control flex w-full flex-wrap items-center justify-between gap-2 px-2 text-left font-semibold text-teal-900">
+          <span className="min-w-0 wrap-anywhere">{item.subject}</span><Status value={item.status} />
         </button>
-        {open === item.id && <TicketThread item={item} user={user} version={version} refresh={refresh} />}
+        {open === item.id && item.id !== selectedTicket && <TicketThread id={item.id} user={user} version={version} refresh={refresh} />}
       </section>)}</div>}
     </Results></Panel>
     <Panel title="Open a support ticket"><ActionForm label="Open ticket" done={refresh} submit={(form) => mutation("tickets", {
       subject: value(form, "subject"), description: value(form, "description"), category: value(form, "category"), patient_id: blankToNull(form, "patient_id"),
-    })}>{user.role === "staff" && patientPick(version)}
+    })}>{user.role === "staff" && <PatientPick version={version} />}
       <Field label="Category"><select name="category" className={controlClass}><option value="general">General</option><option value="appointment">Appointment</option><option value="billing">Billing</option></select></Field>
       <Field label="Subject"><input name="subject" className={controlClass} maxLength={120} required /></Field>
       <Field label="Description"><textarea name="description" className={controlClass} required rows={4} maxLength={1200} /></Field>
@@ -323,12 +345,20 @@ function Administration({ version, refresh }: { version: number; refresh: () => 
       <Field label="Specialty"><input className={controlClass} name="specialty" maxLength={120} required /></Field>
     </ActionForm></Panel>
     <Panel title="Operational accounts"><Results<Account> path="admin/users" version={version} empty="No operational accounts yet.">
-      {(rows) => <ul className="divide-y divide-stone-100">{rows.map((account) => <li className="flex justify-between gap-2 py-3" key={account.id}><span>{account.display_name}</span><Status value={account.role} /></li>)}</ul>}
+      {(rows) => <ul className="divide-y divide-stone-100">{rows.map((account) => <li className="grid gap-2 py-3" key={account.id}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span>{account.display_name}</span>
+          <div className="flex flex-wrap gap-2"><Status value={account.role} /><Status value={account.active ? "active" : "disabled"} /></div>
+        </div>
+        {account.role !== "admin" && <ActionForm label={account.active ? "Disable account" : "Enable account"} done={refresh} submit={() =>
+          workspaceResponse("hospital", `admin/users/${account.id}`, { method: "PATCH", data: { active: !account.active } })
+        } />}
+      </li>)}</ul>}
     </Results></Panel>
   </div>;
 }
 
-export function HospitalWorkspace({ user, section }: { user: UserView; section: HospitalSection }) {
+export function HospitalWorkspace({ user, section, selectedTicket }: { user: UserView; section: HospitalSection; selectedTicket?: string }) {
   const [version, setVersion] = useState(0);
   const refresh = () => setVersion((current) => current + 1);
   const props = { user, version, refresh };
@@ -338,7 +368,7 @@ export function HospitalWorkspace({ user, section }: { user: UserView; section: 
     case "appointments": return <Appointments {...props} />;
     case "schedule": return <Schedule {...props} />;
     case "billing": return <Billing {...props} />;
-    case "support": return <Support {...props} />;
+    case "support": return <Support {...props} selectedTicket={selectedTicket} />;
     case "administration": return <Administration {...props} />;
   }
 }

@@ -1,5 +1,28 @@
 # Progress
 
+## Final application regression — December 10, 2026
+
+- The expanded API suite and focused follow-ups passed 38 distinct backend cases, including integration with isolated Neon, Upstash, live Gemini, and private Supabase. The follow-ups verified unsigned MCP actor denial, visit completion rules, and recovery from a Gemini connection timeout before a request is sent. Ruff lint and format and mypy passed. The npm runtime audit reported zero advisories.
+- All 20 Chromium scenarios passed across the full regression pass and focused follow-ups. The role navigation matrix covered 33 workspace pages across Patient, Doctor, Staff, and Admin at 360, 768, 1024, and 1440 CSS pixels. Workflow checks verified account and session flows, booking changes and reminders, doctor availability, staff invoice creation and payment, support and approvals, live policy versioning and citations, clinician PDF review, and admin account controls.
+- Fixed session revocation during account suspension and assistant streams, bodyless web relay requests, stricter MCP and PDF validation, emergency and provider outage handling, and date-only follow-up scheduling. Fixed mobile navigation and sign-out hydration, profile save feedback, patient lookup for staff billing, and support approval links.
+- Standardized shared surfaces, borders, focus states, touch targets, navigation, form controls, and chat wrapping. Role totals, records, and monitoring use authorized database queries. Empty and failure states are shown when applicable. The deterministic assistant provider is confined to tests.
+- Frontend lint, type checks, and the Next.js production build passed. The build is running at `http://localhost:3000` with a TLS loopback API. Readiness confirmed PostgreSQL, pgvector, and Redis, and Alembic verified `0008_agent_state` at head. All four synthetic demo logins loaded live totals. A live Gemini run completed after invoking the private MCP doctor-directory tool.
+- Document extraction supports text-based PDFs and routes unreadable scans to clinician review. Reminders are generated on inbox access. Verification uses synthetic records and existing free-tier services.
+
+## Phases 7–14 — Local preview and cloud verification
+
+Verified on December 9, 2026, with the local frontend and API backed by isolated cloud services.
+
+- Phase 7 adds versioned policy administration, staged indexing with Gemini embeddings, PostgreSQL vector and keyword queries, cited policy excerpts, and fictional policy seeds. Original policy files are stored privately in Neon and are limited to 2 MB each.
+- Phase 8 adds private Supabase PDF storage, bounded text extraction, clinician review and publication, and a published-only patient view. The integration test used the configured private bucket and verified that unrelated patients and staff cannot download the document.
+- Phases 9–11 add LangGraph coordination with PostgreSQL checkpoints, a private scoped MCP transport, durable support and appointment approvals, and a patient approval inbox.
+- Phases 12–13 add durable on-access reminders, notification and administration screens, redacted tool telemetry, and an offline regression evaluation.
+- The isolated Neon test database reached `0008_agent_state`. Five fictional policies were published. Live Gemini embeddings and pgvector keyword/vector retrieval returned a valid visiting-hours citation and abstained on an unrelated question.
+- Backend lint, type checks, and 14 unit tests passed with one opt-in live generation smoke test skipped. Web lint and type checks passed. Offline evaluation scored 49/49 overall and 16/16 on its critical cases.
+- Cloud integration passed 13 tests against Neon, Upstash, and private Supabase storage. Coverage includes the complete PDF workflow, real MCP read and appointment proposal calls, persisted multi-intent runs, approval checkpoint replay, reminder lease recovery and cancellation, and redacted monitoring.
+- Phase 14 adds a local walkthrough, endpoint reference, evaluation results, and browser security headers. The Next.js production build passed. The private browser smoke test signed in as a patient, followed a generated policy citation to its source, and opened Monitoring as an admin.
+- The final browser regression and release review are recorded above. No additional credentials are required for the local preview.
+
 ## Phases 3–6 — Role workspaces, hospital operations, and assistant
 
 - Phase 3 adds responsive dashboards for patients, doctors, staff, and admins. Their navigation and summaries use role-scoped API data with loading, empty, and error states.

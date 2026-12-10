@@ -6,7 +6,9 @@ export async function readHealth(): Promise<HealthStatus> {
 
   try {
     const url = new URL(baseUrl);
-    if (url.protocol !== "https:" || url.username || url.password) return "unconfigured";
+    const loopback = process.env.NODE_ENV === "development" && url.protocol === "http:" &&
+      ["localhost", "127.0.0.1"].includes(url.hostname);
+    if ((!loopback && url.protocol !== "https:") || url.username || url.password) return "unconfigured";
 
     const response = await fetch(new URL("/health/ready", url), {
       cache: "no-store",

@@ -3,9 +3,9 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import Select, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -216,10 +216,21 @@ def update_profile(
 
 @router.get("/patients")
 @router.get("/doctor/patients")
-def patients(db: AuthDB, actor: CurrentActor, paging: Page) -> dict[str, Any]:
+def patients(
+    db: AuthDB, actor: CurrentActor, paging: Page, query: Annotated[str, Query(max_length=100)] = ""
+) -> dict[str, Any]:
     allowed(actor.user, Role.STAFF, Role.DOCTOR)
+    scope = patient_scope(actor.user)
+    phrase = query.strip().lower()
+    if phrase:
+        scope = scope.where(
+            or_(
+                func.lower(User.display_name).contains(phrase, autoescape=True),
+                func.lower(Patient.patient_number).contains(phrase, autoescape=True),
+            )
+        )
     rows, total = page_rows(
-        db, patient_scope(actor.user).order_by(Patient.patient_number), paging.page, paging.limit
+        db, scope.order_by(Patient.created_at.desc(), Patient.id), paging.page, paging.limit
     )
     return payload([patient_view(db, row) for row in rows], total, paging)
 
@@ -340,6 +351,26 @@ def accounts(db: AuthDB, actor: CurrentActor, paging: Page) -> dict[str, Any]:
     return payload(
         [fields(row, "id", "display_name", "role", "active") for row in rows], total, paging
     )
+
+
+@router.get("/overview")
+def overview(db: AuthDB, actor: CurrentActor) -> dict[str, int]:
+    user = actor.user
+    counts: dict[str, Select[Any]] = {
+        "doctors": select(Doctor) if user.role == Role.ADMIN else directory_scope()
+    }
+    if user.role == Role.ADMIN:
+        counts["administration"] = select(Department)
+    else:
+        counts["appointments"] = appointment_scope(user)
+    if user.role in (Role.PATIENT, Role.STAFF):
+        counts["billing"] = bill_scope(user)
+        counts["support"] = ticket_scope(user)
+    columns = [
+        select(func.count()).select_from(scope.subquery()).scalar_subquery().label(name)
+        for name, scope in counts.items()
+    ]
+    return {key: int(value) for key, value in db.execute(select(*columns)).mappings().one().items()}
 
 
 @router.post("/admin/doctors", status_code=201, dependencies=mutation)

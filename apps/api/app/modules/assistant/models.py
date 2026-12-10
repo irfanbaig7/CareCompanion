@@ -29,6 +29,8 @@ class Run(Identified, Base):
     label: Mapped[str] = mapped_column(String(100), default="Preparing the request")
     error_code: Mapped[str | None] = mapped_column(String(40))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
 
 
 class Message(Identified, Base):
@@ -39,6 +41,7 @@ class Message(Identified, Base):
     run_id: Mapped[UUID] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"))
     role: Mapped[str] = mapped_column(String(12))
     content: Mapped[str] = mapped_column(Text)
+    citations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
 
 
 class ToolCall(Identified, Base):
@@ -47,6 +50,8 @@ class ToolCall(Identified, Base):
     name: Mapped[str] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(16))
     items: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    transport: Mapped[str] = mapped_column(String(16), default="local")
+    latency_ms: Mapped[int | None]
 
 
 class Approval(Identified, Base):
@@ -63,3 +68,4 @@ class Approval(Identified, Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     version: Mapped[int] = mapped_column(default=1)
     appointment_id: Mapped[UUID | None] = mapped_column(Uuid)
+    ticket_id: Mapped[UUID | None] = mapped_column(ForeignKey("tickets.id"))

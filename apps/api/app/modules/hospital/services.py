@@ -20,6 +20,7 @@ from app.modules.hospital.models import (
     Patient,
     Slot,
 )
+from app.modules.operations.jobs import schedule_appointment
 
 
 def allowed(user: User, *roles: Role) -> None:
@@ -227,6 +228,7 @@ def book(
     db.flush()
     operation.appointment_id = item.id
     record_change(db, user, item)
+    schedule_appointment(db, patient.user_id, item.id, slot.starts_at)
     return item
 
 
@@ -259,15 +261,20 @@ def change_appointment(
     if action in ("complete", "no-show") and previous_slot.starts_at > datetime.now(UTC):
         raise conflict("This appointment has not started.")
     old_slot = item.slot_id
+    next_reminder = None
     if action == "reschedule":
         if slot_id is None:
             raise conflict("Choose a replacement slot.")
         slot = lock_bookable_slot(db, slot_id)
         item.slot_id, item.doctor_id = slot.id, slot.doctor_id
+        next_reminder = slot.starts_at
     else:
         item.status = {"cancel": "cancelled", "complete": "completed", "no-show": "no_show"}[action]
     item.version += 1
     operation.appointment_id = item.id
     record_change(db, user, item, "confirmed", old_slot)
+    patient = db.get(Patient, item.patient_id)
+    assert patient is not None
+    schedule_appointment(db, patient.user_id, item.id, next_reminder)
     db.flush()
     return item

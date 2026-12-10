@@ -2,6 +2,11 @@ import { notFound, redirect } from "next/navigation";
 
 import { AssistantWorkspace } from "../../features/assistant/AssistantWorkspace";
 import { HospitalWorkspace } from "../../features/hospital/HospitalWorkspace";
+import { ApprovalInbox } from "../../features/records/ApprovalInbox";
+import { DocumentWorkspace } from "../../features/records/DocumentWorkspace";
+import { MonitoringWorkspace } from "../../features/records/MonitoringWorkspace";
+import { NotificationWorkspace } from "../../features/records/NotificationWorkspace";
+import { PolicyWorkspace } from "../../features/records/PolicyWorkspace";
 import { browserSession } from "../../lib/auth-server";
 import { dashboardPath, isRole, roleLabels } from "../../lib/auth-shared";
 import { AuthFrame } from "../auth/AuthFrame";
@@ -10,7 +15,17 @@ import { Overview } from "./Overview";
 import { WorkspaceShell } from "./WorkspaceShell";
 import { Panel } from "./WorkspaceUI";
 
-export async function WorkspacePage({ role, requested }: { role: string; requested: string }) {
+type Search = Record<string, string | string[] | undefined>;
+
+function identifier(value: Search[string]) {
+  return typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
+    ? value.toLowerCase()
+    : undefined;
+}
+
+export async function WorkspacePage({ role, requested, search = {} }: {
+  role: string; requested: string; search?: Search;
+}) {
   if (!isRole(role)) notFound();
   const session = await browserSession();
   if (session.state === "anonymous") redirect(session.canRefresh ? "/session/restore" : "/login");
@@ -23,12 +38,44 @@ export async function WorkspacePage({ role, requested }: { role: string; request
   if (!link) notFound();
 
   const { section, title } = link;
-  return <WorkspaceShell user={user} section={section} title={section === "overview" ? `${roleLabels[role]} dashboard` : title}>
-    {section === "overview" ? <Overview role={role} /> : section === "assistant" ? <AssistantWorkspace /> : section === "account" ?
-      <Panel title="Your sign-in profile"><dl className="grid gap-4 text-sm sm:grid-cols-2">
+  let content;
+  switch (section) {
+    case "overview":
+      content = <Overview role={role} />;
+      break;
+    case "assistant":
+      content = <AssistantWorkspace />;
+      break;
+    case "approvals":
+      content = <ApprovalInbox />;
+      break;
+    case "policies":
+      content = <PolicyWorkspace role={role} policyId={identifier(search.policy)} chunkId={identifier(search.chunk)} />;
+      break;
+    case "documents": {
+      const sourcePage = typeof search.sourcePage === "string" && /^[1-9][0-9]{0,2}$/.test(search.sourcePage)
+        ? Number(search.sourcePage)
+        : undefined;
+      content = <DocumentWorkspace doctor={role === "doctor"} documentId={identifier(search.document)} sourcePage={sourcePage} />;
+      break;
+    }
+    case "notifications":
+      content = <NotificationWorkspace role={role} />;
+      break;
+    case "monitoring":
+      content = <MonitoringWorkspace />;
+      break;
+    case "account":
+      content = <Panel title="Your sign-in profile"><dl className="grid gap-4 text-sm sm:grid-cols-2">
         <div><dt className="text-stone-600">Name</dt><dd className="mt-1 font-medium">{user.display_name}</dd></div>
         <div><dt className="text-stone-600">Email</dt><dd className="mt-1 break-all font-medium">{user.email}</dd></div>
         <div><dt className="text-stone-600">Role</dt><dd className="mt-1 font-medium">{roleLabels[role]}</dd></div>
-      </dl></Panel> : <HospitalWorkspace user={user} section={section} />}
+      </dl></Panel>;
+      break;
+    default:
+      content = <HospitalWorkspace user={user} section={section} selectedTicket={identifier(search.ticket)} />;
+  }
+  return <WorkspaceShell user={user} section={section} title={section === "overview" ? `${roleLabels[role]} dashboard` : title}>
+    {content}
   </WorkspaceShell>;
 }

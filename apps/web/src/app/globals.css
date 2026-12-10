@@ -1,1 +1,32 @@
 @import "tailwindcss";
+
+@theme {
+  --font-sans: "Segoe UI", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --color-stone-50: #f4f7f5;
+  --color-stone-100: #ebf1ee;
+  --color-stone-200: #dce6e1;
+  --color-stone-300: #bacbc3;
+  --color-stone-500: #586e65;
+  --color-stone-600: #465c53;
+  --color-stone-700: #354a42;
+  --color-stone-800: #233b32;
+  --color-stone-900: #172e25;
+  --color-stone-950: #12251e;
+  --shadow-workspace: 0 1px 2px rgb(18 37 30 / 0.04), 0 8px 20px -16px rgb(18 37 30 / 0.24);
+}
+
+:root { color-scheme: light; }
+
+@layer components {
+  .care-surface {
+    @apply min-w-0 rounded-2xl border border-stone-200 bg-white shadow-workspace;
+  }
+
+  .care-control {
+    @apply min-h-11 min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700;
+  }
+
+  .care-transition {
+    @apply motion-safe:transition-colors motion-safe:duration-150;
+  }
+}

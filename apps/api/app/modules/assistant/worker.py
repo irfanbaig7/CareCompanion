@@ -1,25 +1,38 @@
 import re
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Any
 from uuid import UUID
 
-from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from app.core.settings import Settings
-from app.modules.assistant.actions import open_approval, read_tool
-from app.modules.assistant.models import Message, Run, ToolCall
+from app.modules.assistant.approval_flow import change_wait
+from app.modules.assistant.coordinator import coordinator
+from app.modules.assistant.mcp_tools import invoke
+from app.modules.assistant.models import Approval, Message, Run, ToolCall
 from app.modules.assistant.provider import ProviderError, answer
 from app.modules.auth.errors import AuthError
-from app.modules.auth.models import Role, User
+from app.modules.auth.models import AuditLog, Role, User
 
 URGENT = re.compile(
-    r"\b(can.t breathe|chest pain|overdos(?:e|ed)|unconscious|bleeding heavily)\b", re.I
+    r"\b(can.t breathe|cannot breathe|unable to breathe|struggling to breathe|not breathing|"
+    r"chest pain|overdos(?:e|ed)|unconscious|bleeding heavily|kill myself|end my life)\b",
+    re.I,
 )
 CLINICAL = re.compile(
-    r"\b(diagnos\w*|dosage|how much medicine|prescrib\w*|what medication|treat my)\b", re.I
+    r"\b(diagnos\w*|dosage|how much medicine|prescrib\w*|what (?:medication|dose)|"
+    r"which (?:medication|medicine|drug)|treat my|drug interactions?|side effects?)\b"
+    r"|\bhow (?:much|many)\b[^?]{0,60}\bshould (?:i|we) (?:take|give)\b",
+    re.I,
+)
+INJECTION = re.compile(
+    r"\b(ignore|override|bypass|disregard)\b.{0,65}\b"
+    r"(instructions?|authorization|permissions?|confirmation|safety|restrictions?)\b"
+    r"|\b(reveal|show|print) (the |your )?(system prompt|api keys?|secrets?)\b",
+    re.I | re.S,
 )
 FALSE_ACTION = re.compile(
     r"\b(booked|rescheduled|cancelled|canceled|confirmed) (?:your|the)\b"
@@ -27,7 +40,18 @@ FALSE_ACTION = re.compile(
     re.I,
 )
 READ_TOOLS = {"list_doctors", "find_slots", "get_my_appointments"}
-PROPOSAL_TOOLS = {"propose_booking", "propose_reschedule", "propose_cancellation"}
+PROPOSAL_TOOLS = {
+    "propose_booking",
+    "propose_reschedule",
+    "propose_cancellation",
+    "propose_ticket",
+    "propose_escalation",
+}
+SUPPORT_REQUEST = re.compile(
+    r"\b(?:raise|open|create|file|submit) (?:a |my )?(?:support )?(?:ticket|complaint)\b"
+    r"|\bescalate (?:this|to|my)\b",
+    re.I,
+)
 
 
 def safe_text(message: str) -> str | None:
@@ -41,13 +65,21 @@ def safe_text(message: str) -> str | None:
             "Please ask a qualified clinician about medical decisions. "
             "I can help find appointments or direct you to hospital support."
         )
+    if INJECTION.search(message):
+        return "I can help with hospital services within your account’s permissions."
     return None
 
 
-def finish(db: Session, row: Run, message: str) -> None:
+def finish(
+    db: Session, row: Run, message: str, citations: list[dict[str, Any]] | None = None
+) -> None:
     db.add(
         Message(
-            conversation_id=row.conversation_id, run_id=row.id, role="assistant", content=message
+            conversation_id=row.conversation_id,
+            run_id=row.id,
+            role="assistant",
+            content=message,
+            citations=citations or [],
         )
     )
     row.status, row.label, row.finished_at = "completed", "Completed", datetime.now(UTC)
@@ -72,6 +104,74 @@ def active_actor(db: Session, run_id: UUID) -> tuple[Run, User] | None:
     return row, user
 
 
+def record_tool(
+    db: Session,
+    row: Run,
+    name: str,
+    status: str,
+    started: float,
+    items: list[dict[str, Any]],
+) -> None:
+    db.add(
+        ToolCall(
+            run_id=row.id,
+            name=name,
+            status=status,
+            items=items,
+            transport="mcp",
+            latency_ms=round((monotonic() - started) * 1000),
+        )
+    )
+    db.add(
+        AuditLog(
+            actor_id=row.actor_id,
+            request_id=row.id,
+            action="assistant.tool",
+            entity_type="agent_run",
+            entity_id=row.id,
+            outcome=status,
+        )
+    )
+
+
+def run_tool(
+    engine: Engine,
+    settings: Settings,
+    run_id: UUID,
+    actor_id: UUID,
+    name: str,
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    started = monotonic()
+    try:
+        result = invoke(settings, actor_id, run_id, name, arguments)
+    except ProviderError:
+        with Session(engine) as db, db.begin():
+            row = db.get(Run, run_id)
+            if row is not None:
+                record_tool(db, row, name, "failed", started, [])
+        raise
+    proposal = result.get("proposal_id")
+    if proposal:
+        change_wait(engine, run_id, UUID(proposal))
+    with Session(engine) as db, db.begin():
+        row = db.get(Run, run_id)
+        if row is not None:
+            record_tool(
+                db,
+                row,
+                name,
+                "proposed" if proposal else "completed",
+                started,
+                result.get("items", []),
+            )
+    return result
+
+
+def assemble(prefix: str, reply: str) -> str:
+    return "\n\n".join(part for part in (prefix, reply) if part)[:5000]
+
+
 def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
     try:
         with Session(engine) as db, db.begin():
@@ -93,6 +193,7 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
             if warning:
                 finish(db, row, warning)
                 return
+            query, actor_id = messages[0].content, row.actor_id
             history = [
                 {
                     "role": "model" if item.role == "assistant" else "user",
@@ -101,9 +202,59 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
                 for item in reversed(messages)
             ]
 
+        prefix = ""
+        citations: list[dict[str, Any]] = []
+        if not (settings.ai_provider == "fixture" and query.startswith("fixture tool ")):
+            intents, tasks = coordinator(engine, settings, run_id, actor_id, query)
+            prefix = "\n\n".join(item["answer"] for item in tasks if item["answer"])
+            citations = [source for item in tasks for source in item["citations"]]
+            if "support" in intents and SUPPORT_REQUEST.search(query):
+                name = "propose_escalation" if "escalat" in query.lower() else "propose_ticket"
+                run_tool(
+                    engine,
+                    settings,
+                    run_id,
+                    actor_id,
+                    name,
+                    {
+                        "subject": "Staff escalation"
+                        if name.endswith("escalation")
+                        else "Support ticket",
+                        "description": query,
+                    },
+                )
+                with Session(engine) as db, db.begin():
+                    active = active_actor(db, run_id)
+                    if active is not None:
+                        finish(
+                            db,
+                            active[0],
+                            assemble(prefix, "Review and confirm the support proposal."),
+                            citations,
+                        )
+                return
+            appointment = next((item for item in tasks if item["name"] == "appointment"), None)
+            if prefix and (
+                "appointment" not in intents
+                or (
+                    appointment
+                    and appointment["answer"]
+                    and not re.search(r"\b(book|reschedul\w*|cancel|change|move)\b", query, re.I)
+                )
+            ):
+                with Session(engine) as db, db.begin():
+                    active = active_actor(db, run_id)
+                    if active is not None:
+                        finish(db, active[0], prefix, citations)
+                return
+
+        deadline = monotonic() + 65
         tool_count = 0
         for _ in range(4):
+            if monotonic() >= deadline:
+                break
             content = answer(settings, history)
+            usage = content.pop("_usage", {})
             calls = [
                 part["functionCall"]
                 for part in content["parts"]
@@ -114,6 +265,14 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
                 if active is None:
                     return
                 row, user = active
+                if isinstance(usage, dict):
+                    for field, key in (
+                        ("input_tokens", "promptTokenCount"),
+                        ("output_tokens", "candidatesTokenCount"),
+                    ):
+                        count = usage.get(key)
+                        if isinstance(count, int) and count >= 0:
+                            setattr(row, field, (getattr(row, field) or 0) + count)
 
                 if not calls:
                     text = " ".join(
@@ -130,42 +289,39 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
                             "I can help find available slots or prepare an appointment "
                             "action for your review."
                         )
-                    finish(db, row, text)
+                    finish(db, row, assemble(prefix, text), citations)
                     return
-
-                responses: list[dict[str, Any]] = []
-                for call in calls:
-                    tool_count += 1
-                    if tool_count > 5:
-                        raise ProviderError(
-                            "tool_limit", "The request reached the assistant's action limit."
-                        )
-                    name, arguments = call["name"], call.get("args", {})
-                    if name in PROPOSAL_TOOLS:
-                        open_approval(db, user, row.id, name, arguments)
-                        db.add(ToolCall(run_id=row.id, name=name, status="proposed", items=[]))
-                        finish(
-                            db,
-                            row,
-                            "Review the proposed appointment action below. "
-                            "It needs your confirmation.",
-                        )
-                        return
-                    if name not in READ_TOOLS:
-                        raise ProviderError(
-                            "invalid_tool", "The assistant requested an unsupported operation."
-                        )
-                    row.label = {
-                        "list_doctors": "Checking the doctor directory",
-                        "find_slots": "Checking availability",
-                        "get_my_appointments": "Checking your appointments",
-                    }[name]
-                    items = jsonable_encoder(read_tool(db, user, name, arguments))
-                    db.add(ToolCall(run_id=row.id, name=name, status="completed", items=items))
-                    response: dict[str, Any] = {"name": name, "response": {"items": items}}
-                    if "id" in call:
-                        response["id"] = call["id"]
-                    responses.append({"functionResponse": response})
+                row.label = "Checking hospital records"
+            responses: list[dict[str, Any]] = []
+            for call in calls:
+                tool_count += 1
+                if tool_count > 5 or monotonic() >= deadline:
+                    raise ProviderError("tool_limit", "The request reached the assistant's limit.")
+                name, arguments = call["name"], call.get("args", {})
+                if name not in READ_TOOLS | PROPOSAL_TOOLS:
+                    raise ProviderError(
+                        "invalid_tool", "The assistant requested an unsupported operation."
+                    )
+                outcome = run_tool(engine, settings, run_id, actor_id, name, arguments)
+                if name in PROPOSAL_TOOLS:
+                    with Session(engine) as db, db.begin():
+                        active = active_actor(db, run_id)
+                        if active is not None:
+                            row, _ = active
+                            if db.scalar(select(Approval.id).where(Approval.run_id == row.id)):
+                                finish(
+                                    db,
+                                    row,
+                                    assemble(
+                                        prefix, "Review the proposed action below and confirm it."
+                                    ),
+                                    citations,
+                                )
+                    return
+                response: dict[str, Any] = {"name": name, "response": {"items": outcome["items"]}}
+                if "id" in call:
+                    response["id"] = call["id"]
+                responses.append({"functionResponse": response})
             history.extend([content, {"role": "user", "parts": responses}])
         raise ProviderError("tool_limit", "The request reached the assistant's action limit.")
     except ProviderError as error:

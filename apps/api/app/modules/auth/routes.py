@@ -1,9 +1,10 @@
 from datetime import UTC, datetime
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 from redis import Redis
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.modules.auth.dependencies import (
     Actor,
@@ -16,13 +17,14 @@ from app.modules.auth.dependencies import (
     require_roles,
 )
 from app.modules.auth.errors import AuthError, unauthenticated
-from app.modules.auth.models import Role, User
+from app.modules.auth.models import LoginSession, Role, User
 from app.modules.auth.rate_limit import enforce_login_limit
 from app.modules.auth.repository import create_user, lock_refresh_actor, start_session
 from app.modules.auth.schemas import (
     DEMO_DOMAIN,
     CsrfToken,
     LoginInput,
+    OperationalAccountStatus,
     PrivilegedUserInput,
     RegistrationInput,
     UserView,
@@ -109,6 +111,8 @@ def login(
 
     user = db.scalars(select(User).where(User.email == email)).one_or_none()
     valid = correct_password(body.password.get_secret_value(), user.password_hash if user else None)
+    if valid and user is not None:
+        db.refresh(user, with_for_update=True)
     if not valid or user is None or not user.active:
         audit(db, request, "auth.login", "invalid_credentials", actor_id=user.id if user else None)
         db.commit()
@@ -170,6 +174,34 @@ def me(actor: CurrentActor) -> UserView:
 
 
 AdminActor = Annotated[Actor, Depends(require_roles(Role.ADMIN))]
+
+
+@router.patch("/admin/users/{user_id}", status_code=204, dependencies=[Depends(require_csrf)])
+def update_operational_account(
+    user_id: UUID, body: OperationalAccountStatus, request: Request, db: AuthDB, actor: AdminActor
+) -> None:
+    account = db.get(User, user_id, with_for_update=True)
+    if account is None or account.role not in (Role.DOCTOR, Role.STAFF):
+        raise AuthError(404, "not_found", "Operational account is unavailable.")
+    if account.active == body.active:
+        return
+    account.active = body.active
+    if not body.active:
+        db.execute(
+            update(LoginSession)
+            .where(LoginSession.user_id == account.id, LoginSession.revoked_at.is_(None))
+            .values(revoked_at=datetime.now(UTC))
+        )
+    audit(
+        db,
+        request,
+        "auth.account_enabled" if body.active else "auth.account_disabled",
+        "success",
+        actor_id=actor.user.id,
+        entity_type="user",
+        entity_id=account.id,
+    )
+    db.commit()
 
 
 @router.post("/admin/users", status_code=201, dependencies=[Depends(require_csrf)])

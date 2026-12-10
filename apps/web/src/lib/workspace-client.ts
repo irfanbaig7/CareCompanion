@@ -2,7 +2,7 @@ import { authenticate, AuthRequestError } from "./auth-client";
 
 export type Page<T> = { items: T[]; total: number; page: number; limit: number };
 
-type Workspace = "hospital" | "assistant";
+export type Workspace = "hospital" | "assistant" | "records";
 type RequestOptions = {
   method?: "GET" | "POST" | "PATCH" | "DELETE";
   data?: unknown;
@@ -31,11 +31,13 @@ async function workspaceFetch(workspace: Workspace, path: string, options: Reque
     }
     headers.set("X-CSRF-Token", challenge.csrf_token);
     if (options.idempotencyKey) headers.set("Idempotency-Key", options.idempotencyKey);
-    if (options.data !== undefined) headers.set("Content-Type", "application/json");
+    if (options.data !== undefined && !(options.data instanceof FormData)) {
+      headers.set("Content-Type", "application/json");
+    }
   }
   return fetch(`/api/${workspace}/${path}`, {
     method, headers, cache: "no-store", signal: options.signal,
-    body: options.data === undefined ? undefined : JSON.stringify(options.data),
+    body: options.data === undefined || options.data instanceof FormData ? options.data : JSON.stringify(options.data),
   });
 }
 

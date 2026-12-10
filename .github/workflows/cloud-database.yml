@@ -23,7 +23,7 @@ jobs:
   verify-test:
     if: github.ref == 'refs/heads/main' && inputs.operation == 'verify-test'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment: carecompanion-test
     steps:
       - uses: actions/checkout@v6
@@ -68,7 +68,7 @@ jobs:
           export DEMO_SEED_COHORT="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           echo "::add-mask::$JWT_SECRET"
           echo "::add-mask::$AUTH_E2E_PASSWORD"
-          for role in patient doctor staff admin registration; do
+          for role in patient doctor staff admin registration invoice operator; do
             echo "::add-mask::${AUTH_E2E_PASSWORD}-${role}"
           done
           export DEMO_SEED_PASSWORDS="$(python -c 'import json, os; p=os.environ["AUTH_E2E_PASSWORD"]; print(json.dumps({r: f"{p}-{r}" for r in ("patient", "doctor", "staff", "admin")}))')"

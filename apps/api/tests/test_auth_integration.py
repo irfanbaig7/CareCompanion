@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.settings import Settings, load_settings
 from app.db.database import database_engine
 from app.main import create_app
+from app.modules.assistant.models import Conversation, Message, Run, ToolCall
 from app.modules.auth.models import AuditLog, LoginSession, Role, User
 from app.modules.auth.security import (
     ACCESS_COOKIE,
@@ -327,3 +328,55 @@ async def test_each_demo_role_and_privileged_provisioning_are_authorized(auth: A
                 )
                 assert escalation.status_code == 422
         assert (await sign_in(client, provision["email"], auth.password)).json()["role"] == "doctor"
+
+
+async def test_admin_monitoring_redacts_prompts_and_tool_data(auth: AuthHarness) -> None:
+    passwords = auth.seed_roles()
+    async with auth.client() as client:
+        assert (await client.get(f"{API}/admin/metrics")).status_code == 401
+        patient = await sign_in(
+            client, demo_email(Role.PATIENT, auth.cohort), passwords[Role.PATIENT]
+        )
+        assert patient.status_code == 200
+        assert (await client.get(f"{API}/admin/metrics")).status_code == 403
+        actor_id = UUID(patient.json()["id"])
+        marker = "Synthetic content excluded from operational telemetry"
+        now = datetime.now(UTC)
+        with Session(auth.engine) as db, db.begin():
+            thread = Conversation(owner_user_id=actor_id, title=marker)
+            db.add(thread)
+            db.flush()
+            run = Run(
+                conversation_id=thread.id,
+                actor_id=actor_id,
+                provider="fixture",
+                model="fixture",
+                status="completed",
+                created_at=now - timedelta(seconds=1),
+                finished_at=now,
+                input_tokens=42,
+                output_tokens=8,
+            )
+            db.add(run)
+            db.flush()
+            run_id = run.id
+            db.add_all(
+                [
+                    Message(conversation_id=thread.id, run_id=run.id, role="user", content=marker),
+                    ToolCall(
+                        run_id=run.id, name="list_doctors", status="ok", items=[{"text": marker}]
+                    ),
+                ]
+            )
+        admin = await sign_in(client, demo_email(Role.ADMIN, auth.cohort), passwords[Role.ADMIN])
+        assert admin.status_code == 200
+        metrics = await client.get(f"{API}/admin/metrics")
+        assert metrics.status_code == 200 and metrics.json()["input_tokens"] >= 42
+        detail = await client.get(f"{API}/admin/agent-runs/{run_id}")
+        assert detail.status_code == 200
+        assert detail.json()["latency_ms"] == 1000
+        assert detail.json()["tools"][0]["name"] == "list_doctors"
+        assert marker not in detail.text and str(actor_id) not in detail.text
+        audit = await client.get(f"{API}/admin/audit-logs")
+        assert audit.status_code == 200
+        assert all("actor_id" not in row for row in audit.json()["items"])

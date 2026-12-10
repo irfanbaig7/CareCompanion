@@ -3,6 +3,7 @@ import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from hmac import compare_digest
+from time import monotonic
 from typing import Any, Literal
 from uuid import UUID
 
@@ -11,15 +12,17 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, func, select, text, update
 from sqlalchemy.orm import Session
 
 from app.modules.assistant.actions import execute_approval
+from app.modules.assistant.approval_flow import change_wait
 from app.modules.assistant.models import Approval, Conversation, Message, Run, ToolCall
 from app.modules.assistant.worker import process_run
 from app.modules.auth.dependencies import AuthDB, CurrentActor, audit, require_csrf
 from app.modules.auth.errors import AuthError, unavailable
-from app.modules.auth.models import Role, User
+from app.modules.auth.models import LoginSession, Role, User
+from app.modules.hospital.models import Ticket
 from app.modules.hospital.services import allowed, conflict, missing
 
 router = APIRouter(prefix="/api/v1", tags=["Care assistant"])
@@ -60,7 +63,7 @@ def conversation_view(row: Conversation) -> dict[str, Any]:
 
 
 def message_view(row: Message) -> dict[str, Any]:
-    return view(row, "id", "role", "content", "created_at", "run_id") | {"citations": []}
+    return view(row, "id", "role", "content", "created_at", "run_id", "citations")
 
 
 def approval_view(row: Approval) -> dict[str, Any]:
@@ -75,6 +78,7 @@ def approval_view(row: Approval) -> dict[str, Any]:
         "expires_at",
         "version",
         "appointment_id",
+        "ticket_id",
     )
     if row.status == "pending" and row.expires_at <= datetime.now(UTC):
         result["status"] = "expired"
@@ -90,7 +94,7 @@ def run_view(db: Session, row: Run) -> dict[str, Any]:
         select(ToolCall).where(ToolCall.run_id == row.id).order_by(ToolCall.created_at, ToolCall.id)
     )
     result["approval"] = approval_view(approval) if approval else None
-    result["tools"] = [view(item, "name", "status", "items") for item in results]
+    result["tools"] = [view(item, "name", "status", "items", "transport") for item in results]
     return result
 
 
@@ -157,6 +161,16 @@ def delete_conversation(
         entity_type="conversation",
         entity_id=row.id,
     )
+    for table in ("checkpoints", "checkpoint_blobs", "checkpoint_writes"):
+        db.execute(
+            text(f"""DELETE FROM {table} WHERE thread_id IN (
+                SELECT id::text FROM agent_runs WHERE conversation_id = :conversation_id
+                UNION ALL
+                SELECT 'approval:' || id::text FROM agent_runs
+                    WHERE conversation_id = :conversation_id
+            )"""),
+            {"conversation_id": row.id},
+        )
     db.delete(row)
     db.commit()
     return Response(status_code=204)
@@ -187,9 +201,6 @@ def start_run(
 ) -> dict[str, Any]:
     conversation = find_conversation(db, actor.user, conversation_id, lock=True)
     settings = request.app.state.settings
-    if settings.ai_provider == "gemini" and settings.gemini_api_key is None:
-        raise AuthError(503, "provider_unconfigured", "The Gemini API key is not configured.")
-
     now = datetime.now(UTC)
     active = db.scalar(
         select(Run)
@@ -248,16 +259,35 @@ def run_details(run_id: UUID, db: AuthDB, actor: CurrentActor) -> dict[str, Any]
 def cancel_run(run_id: UUID, db: AuthDB, actor: CurrentActor) -> dict[str, Any]:
     row = find_run(db, actor.user, run_id, lock=True)
     if row.status in active_states:
-        row.status, row.label, row.finished_at = "cancelled", "Cancelled", datetime.now(UTC)
+        now = datetime.now(UTC)
+        row.status, row.label, row.finished_at = "cancelled", "Cancelled", now
+        db.execute(
+            update(Approval)
+            .where(Approval.run_id == row.id, Approval.status == "pending")
+            .values(status="rejected", version=Approval.version + 1, decided_at=now)
+        )
         db.commit()
     return run_view(db, row)
 
 
 def snapshot(
-    engine: Engine, run_id: UUID, actor_id: UUID
+    engine: Engine, run_id: UUID, actor_id: UUID, session_id: UUID
 ) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
     with Session(engine) as db:
-        row = db.scalar(select(Run).where(Run.id == run_id, Run.actor_id == actor_id))
+        row = db.scalar(
+            select(Run)
+            .join(User, User.id == Run.actor_id)
+            .join(LoginSession, LoginSession.user_id == User.id)
+            .where(
+                Run.id == run_id,
+                Run.actor_id == actor_id,
+                User.role == Role.PATIENT,
+                User.active.is_(True),
+                LoginSession.id == session_id,
+                LoginSession.revoked_at.is_(None),
+                LoginSession.expires_at > datetime.now(UTC),
+            )
+        )
         if row is None:
             return None
         message = db.scalar(
@@ -270,11 +300,14 @@ def event(name: str, data: dict[str, Any]) -> str:
     return f"event: {name}\ndata: {json.dumps(jsonable_encoder(data), ensure_ascii=False)}\n\n"
 
 
-async def event_stream(engine: Engine, run_id: UUID, actor_id: UUID) -> AsyncIterator[str]:
+async def event_stream(
+    engine: Engine, run_id: UUID, actor_id: UUID, session_id: UUID
+) -> AsyncIterator[str]:
     previous: tuple[str, str] | None = None
     observed_tools = 0
-    for _ in range(76):
-        state = await run_in_threadpool(snapshot, engine, run_id, actor_id)
+    deadline = monotonic() + 76
+    while monotonic() < deadline:
+        state = await run_in_threadpool(snapshot, engine, run_id, actor_id, session_id)
         if state is None:
             yield event(
                 "error", {"code": "not_found", "message": "The assistant run is unavailable."}
@@ -294,6 +327,8 @@ async def event_stream(engine: Engine, run_id: UUID, actor_id: UUID) -> AsyncIte
             if run["approval"]:
                 yield event("approval_required", {"approval": run["approval"]})
             if message is not None:
+                for citation in message["citations"]:
+                    yield event("citation", citation)
                 content = message["content"]
                 for offset in range(0, len(content), 100):
                     yield event("delta", {"text": content[offset : offset + 100]})
@@ -316,12 +351,13 @@ def run_events(
 ) -> StreamingResponse:
     find_run(db, actor.user, run_id)
     actor_id = actor.user.id
+    session_id = actor.session.id
     engine: Engine | None = request.app.state.database
     if engine is None:
         raise unavailable()
     db.rollback()
     return StreamingResponse(
-        event_stream(engine, run_id, actor_id),
+        event_stream(engine, run_id, actor_id, session_id),
         media_type="text/event-stream",
         headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"},
     )
@@ -361,12 +397,18 @@ def decide(
     db: AuthDB,
     actor: CurrentActor,
     request: Request,
+    tasks: BackgroundTasks,
 ) -> dict[str, Any]:
     row = find_approval(db, actor.user, approval_id, lock=True)
+    engine: Engine | None = request.app.state.database
     if row.status != "pending":
+        if engine is not None:
+            tasks.add_task(change_wait, engine, row.run_id, row.id, row.status)
         return approval_view(row)
     if body.version != row.version or not compare_digest(body.payload_hash, row.payload_hash):
         raise conflict("The proposal changed. Reopen it before deciding.")
+    if db.scalar(select(Run.status).where(Run.id == row.run_id)) != "completed":
+        raise conflict("This proposal is unavailable until its assistant run completes.")
     now = datetime.now(UTC)
     if row.expires_at <= now:
         row.status = "expired"
@@ -375,8 +417,11 @@ def decide(
     else:
         try:
             with db.begin_nested():
-                appointment = execute_approval(db, actor.user, row)
-                row.appointment_id = appointment.id
+                record = execute_approval(db, actor.user, row)
+                if isinstance(record, Ticket):
+                    row.ticket_id = record.id
+                else:
+                    row.appointment_id = record.id
                 row.status = "executed"
         except AuthError:
             row.status = "failed"
@@ -392,4 +437,6 @@ def decide(
         entity_id=row.id,
     )
     db.commit()
+    if engine is not None:
+        tasks.add_task(change_wait, engine, row.run_id, row.id, row.status)
     return approval_view(row)

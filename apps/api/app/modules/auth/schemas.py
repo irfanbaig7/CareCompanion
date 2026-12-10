@@ -34,6 +34,11 @@ class PrivilegedUserInput(RegistrationInput):
     role: Literal[Role.DOCTOR, Role.STAFF]
 
 
+class OperationalAccountStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    active: bool
+
+
 class UserView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
