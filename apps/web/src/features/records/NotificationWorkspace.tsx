@@ -1,9 +1,10 @@
 "use client";
 
+import { Bell } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
-import { Empty, Failure, Loading, Pagination, Panel, secondaryClass, Status } from "../../components/workspace/WorkspaceUI";
+import { EmptyState, Failure, Loading, Pagination, Panel, secondaryClass, Status } from "../../components/workspace/WorkspaceUI";
 import type { Role } from "../../lib/auth-shared";
 import { workspaceRequest, type Page } from "../../lib/workspace-client";
 import { dateTime, failureMessage, useRecord } from "./record-client";
@@ -31,7 +32,7 @@ export function NotificationWorkspace({ role }: { role: Role }) {
     }
   }
 
-  return <Panel>
+  return <Panel className="w-full">
     <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 className="text-lg font-semibold">Your inbox</h2>
@@ -57,7 +58,7 @@ export function NotificationWorkspace({ role }: { role: Role }) {
               {notice.read_at ? <Status value="read" /> : <button type="button" className={secondaryClass} onClick={() => read(notice.id)} disabled={action.busy}>Mark as read</button>}
             </li>)}
           </ul>
-        </> : <Empty>No notifications yet.</Empty>}
+        </> : <EmptyState icon={Bell} title="No notifications yet.">Appointment and follow-up reminders will appear here when they are due.</EmptyState>}
         <Pagination page={page} limit={data.data.limit} total={data.data.total} change={setPage} />
       </>}
   </Panel>;

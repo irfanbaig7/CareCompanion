@@ -9,6 +9,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.database import Base
 from app.modules.hospital.models import Identified
 
+APPOINTMENT_LOOKUP_MODEL = "appointment_lookup"
+
 
 class Conversation(Identified, Base):
     __tablename__ = "conversations"
@@ -31,6 +33,10 @@ class Run(Identified, Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
+
+    @property
+    def execution_provider(self) -> str:
+        return "database" if self.model == APPOINTMENT_LOOKUP_MODEL else self.provider
 
 
 class Message(Identified, Base):

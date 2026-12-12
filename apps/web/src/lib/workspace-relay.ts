@@ -14,7 +14,7 @@ const routes = {
   },
   assistant: {
     GET: pattern(`(?:conversations(?:/${id}/messages)?|runs/${id}(?:/events)?|approvals(?:/${id})?)`),
-    POST: pattern(`(?:conversations(?:/${id}/runs)?|runs/${id}/cancel|approvals/${id}/(?:approve|reject))`),
+    POST: pattern(`(?:conversations(?:/${id}/runs)?|runs/${id}/(?:cancel|retry)|approvals/${id}/(?:approve|reject))`),
     PATCH: pattern("(?!)"),
     DELETE: pattern(`conversations/${id}`),
   },

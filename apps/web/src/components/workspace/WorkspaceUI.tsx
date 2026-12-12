@@ -1,8 +1,15 @@
+import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 export const controlClass = "care-control care-input care-transition px-3 py-2 text-base sm:text-sm";
 export const primaryClass = "care-control care-action-primary care-transition inline-flex max-w-full items-center justify-center gap-2 px-4 py-2 text-center text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60";
 export const secondaryClass = "care-control care-action care-transition inline-flex max-w-full items-center justify-center gap-2 px-3 py-2 text-center text-sm font-semibold text-foreground disabled:cursor-not-allowed disabled:opacity-60";
+export const ghostClass = "care-control care-transition inline-flex max-w-full items-center justify-center gap-2 rounded-xl border border-transparent px-3 py-2 text-center text-sm font-medium text-secondary hover:border-edge hover:bg-surface-raised hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60";
+
+export function Avatar({ name, className = "size-9" }: { name: string; className?: string }) {
+  const initials = name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
+  return <span aria-hidden="true" className={`spatial-icon border-accent-edge bg-accent-wash font-semibold text-accent-ink ${className}`}>{initials}</span>;
+}
 
 export function Panel({ title, children, className = "" }: { title?: string; children: ReactNode; className?: string }) {
   return <section className={`care-surface p-4 sm:p-6 ${className}`}>
@@ -27,6 +34,19 @@ export function Status({ value }: { value: string }) {
 
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="rounded-xl border border-dashed border-edge-strong bg-surface-inset px-4 py-6 text-sm leading-relaxed text-muted">{children}</p>;
+}
+
+export function EmptyState({ icon: Icon, title, children, action }: {
+  icon: LucideIcon; title: string; children: ReactNode; action?: ReactNode;
+}) {
+  return <div className="grid min-h-44 place-content-center justify-items-center gap-2 px-3 py-6 text-center sm:px-6">
+    <span className="spatial-icon mb-1 size-11 border-accent-edge text-accent-ink">
+      <Icon className="size-5" strokeWidth={1.65} aria-hidden="true" />
+    </span>
+    <p className="font-semibold tracking-tight">{title}</p>
+    <div className="max-w-[42ch] text-sm leading-relaxed text-muted">{children}</div>
+    {action && <div className="mt-2">{action}</div>}
+  </div>;
 }
 
 export function Failure({ message, retry }: { message: string; retry?: () => void }) {

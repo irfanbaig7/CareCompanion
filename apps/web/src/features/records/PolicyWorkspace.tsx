@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowRight, BookOpen } from "lucide-react";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
@@ -17,6 +18,11 @@ type Policy = {
 type PolicyDetails = Policy & { source?: PolicySource; sources?: PolicySource[] };
 type PolicyAction = "ingest" | "publish" | "archive";
 
+function versionLabel(version: string) {
+  const numeric = /^(?:fictional-)?v?(\d+)(\.\d+(?:\.\d+)*)?$/i.exec(version);
+  return numeric ? `v${numeric[1]}${numeric[2] ?? ".0"}` : version;
+}
+
 function sourceLocation(source: PolicySource) {
   return [source.section, source.page ? `Page ${source.page}` : ""].filter(Boolean).join(" · ");
 }
@@ -32,7 +38,7 @@ function PolicyDetailsPanel({ policyId, chunkId, admin, revision, refresh }: {
   const sources = data.source ? [data.source] : (data.sources ?? []);
   return <Panel title={data.title}>
     <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted">
-      <span>Version {data.version}</span><Status value={data.status} />
+      <span className="rounded-full bg-surface-raised px-2.5 py-1 text-xs">{admin ? data.version : versionLabel(data.version)}</span><Status value={data.status} />
       {data.effective_at && <span>Effective {dateTime(data.effective_at)}</span>}
     </div>
     {data.error_code && <Failure message={`Policy indexing status: ${data.error_code.replaceAll("_", " ")}.`} />}
@@ -135,7 +141,7 @@ export function PolicyWorkspace({ role, policyId, chunkId }: {
     }
   }
 
-  return <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(20rem,1fr)]">
+  return <div className={`grid w-full gap-5 ${policyId ? "xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]" : ""}`}>
     <div className="grid content-start gap-5">
       <Panel title={admin ? "Policy library" : "Published policies"}>
         {admin && <button type="button" className={`${secondaryClass} mb-3`} onClick={refresh}>Refresh policies</button>}
@@ -144,8 +150,8 @@ export function PolicyWorkspace({ role, policyId, chunkId }: {
         {!policies ? <Loading>Loading policies…</Loading> : policies.error !== undefined
           ? <Failure message={policies.error} retry={refresh} /> : <>
             {!policies.data.items.length && <Empty>{admin ? "No policy versions have been uploaded." : "No policies are published for your workspace."}</Empty>}
-            <ul className="divide-y divide-edge">
-              {policies.data.items.map((policy) => <li key={policy.id} className="space-y-2 py-3 first:pt-0">
+            <ul className={admin ? "divide-y divide-edge" : "grid gap-2.5"}>
+              {policies.data.items.map((policy) => admin ? <li key={policy.id} className="space-y-2 py-3 first:pt-0">
                 <Link href={`${base}?policy=${policy.id}`} className="text-sm font-semibold text-accent-ink underline-offset-4 hover:underline" aria-current={policy.id === policyId ? "true" : undefined}>{policy.title}</Link>
                 <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
                   <span>Version {policy.version}</span><Status value={policy.status} />
@@ -156,6 +162,18 @@ export function PolicyWorkspace({ role, policyId, chunkId }: {
                   {policy.status === "ready" && <button type="button" className={primaryClass} disabled={!!action.id} onClick={() => change(policy, "publish")}>Publish</button>}
                   {policy.status === "published" && <button type="button" className={secondaryClass} disabled={!!action.id} onClick={() => change(policy, "archive")}>Archive</button>}
                 </div>}
+              </li> : <li key={policy.id}>
+                <Link href={`${base}?policy=${policy.id}`} aria-current={policy.id === policyId ? "true" : undefined}
+                  className={`care-record spatial-tile care-transition flex min-h-16 items-center gap-3 p-3 ${policy.id === policyId ? "ring-1 ring-accent-edge" : ""}`}>
+                  <span className="spatial-icon size-9 text-accent-ink"><BookOpen className="size-4" aria-hidden="true" /></span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold wrap-anywhere">{policy.title}</p>
+                    <p className="mt-1 text-xs text-muted">{versionLabel(policy.version)}</p>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-2 text-sm font-medium text-accent-ink">
+                    <span className="hidden sm:inline" aria-hidden="true">Read</span><ArrowRight className="size-4" aria-hidden="true" />
+                  </span>
+                </Link>
               </li>)}
             </ul>
             <Pagination page={page} limit={policies.data.limit} total={policies.data.total} change={setPage} />

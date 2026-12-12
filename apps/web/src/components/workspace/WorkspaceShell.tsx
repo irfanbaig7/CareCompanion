@@ -8,16 +8,16 @@ import { roleLabels, type UserView } from "../../lib/auth-shared";
 import { useClientReady } from "../../lib/use-client-ready";
 import { LogoutButton } from "../auth/LogoutButton";
 import { CareBrand } from "./CareBrand";
-import { secondaryClass } from "./WorkspaceUI";
+import { Avatar, secondaryClass } from "./WorkspaceUI";
 import { linksFor, sections, type Section } from "./navigation";
 
 function Navigation({ user, section, close }: { user: UserView; section: Section; close?: () => void }) {
-  return <nav aria-label="Workspace navigation" className="grid gap-1">
-    {linksFor(user.role).map(({ section: item, title, href, icon: Icon }) => (
+  return <nav aria-label="Workspace navigation" className="grid gap-0.5">
+    {linksFor(user.role).map(({ section: item, navTitle, href, icon: Icon }) => (
       <Link key={item} href={href} onClick={close} aria-current={item === section ? "page" : undefined}
-        className="spatial-nav-link care-transition flex min-h-11 items-center gap-2.5 rounded-2xl border border-transparent px-2 py-1.5 text-sm font-medium text-secondary hover:bg-surface-raised">
-        <span className="spatial-icon size-8"><Icon className="size-4" strokeWidth={1.65} aria-hidden="true" /></span>
-        <span className="min-w-0 wrap-break-word">{title}</span>
+        className="spatial-nav-link care-transition flex min-h-11 items-center gap-2.5 rounded-xl border border-transparent px-2 py-1 text-sm font-medium text-secondary hover:bg-surface-raised lg:min-h-9">
+        <span className="spatial-icon size-8 lg:size-6"><Icon className="size-4" strokeWidth={1.65} aria-hidden="true" /></span>
+        <span className="min-w-0 whitespace-nowrap">{navTitle}</span>
       </Link>
     ))}
   </nav>;
@@ -30,7 +30,7 @@ export function WorkspaceShell({ user, section, title, children }: {
   const menuButton = useRef<HTMLButtonElement>(null);
   const ready = useClientReady();
   const SectionIcon = sections[section].icon;
-  return <div className="spatial-frame">
+  return <div className={`workspace-frame ${user.role === "patient" ? "patient-workspace" : ""}`}>
     <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-xl focus:bg-canvas focus:p-3">Skip to content</a>
     <header className="spatial-bar relative z-20 mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 p-2.5 sm:px-4 lg:mb-4">
       <div className="hidden shrink-0 sm:block"><CareBrand /></div>
@@ -53,10 +53,12 @@ export function WorkspaceShell({ user, section, title, children }: {
       </div>
       <div className="ms-auto flex min-w-0 flex-1 items-center justify-end gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span aria-hidden="true" className="spatial-icon hidden size-9 text-sm font-semibold text-accent-ink md:grid">{user.display_name.trim().slice(0, 1).toUpperCase()}</span>
+          <span className="hidden md:block"><Avatar name={user.display_name} /></span>
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold">{user.display_name}</p>
-            <p className="text-xs text-muted">{roleLabels[user.role]} workspace</p>
+            {user.role === "patient"
+              ? <p className="truncate text-xs text-muted" title={user.email}>{user.email}</p>
+              : <p className="text-xs text-muted">{roleLabels[user.role]} workspace</p>}
           </div>
         </div>
         <LogoutButton />

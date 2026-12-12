@@ -4,15 +4,21 @@ from time import monotonic
 from typing import Any
 from uuid import UUID
 
+from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from app.core.settings import Settings
+from app.modules.assistant.appointment_reads import (
+    appointment_lookup,
+    appointment_records,
+    appointment_reply,
+)
 from app.modules.assistant.approval_flow import change_wait
 from app.modules.assistant.coordinator import coordinator
 from app.modules.assistant.mcp_tools import invoke
-from app.modules.assistant.models import Approval, Message, Run, ToolCall
+from app.modules.assistant.models import APPOINTMENT_LOOKUP_MODEL, Approval, Message, Run, ToolCall
 from app.modules.assistant.provider import ProviderError, answer
 from app.modules.auth.errors import AuthError
 from app.modules.auth.models import AuditLog, Role, User
@@ -39,7 +45,12 @@ FALSE_ACTION = re.compile(
     r"|\bhas been (?:booked|cancelled|rescheduled|confirmed)\b",
     re.I,
 )
-READ_TOOLS = {"list_doctors", "find_slots", "get_my_appointments"}
+READ_RESULT_LABELS = {
+    "list_doctors": "Doctor directory",
+    "find_slots": "Available time slots",
+    "get_my_appointments": "Your appointments",
+}
+READ_TOOLS = set(READ_RESULT_LABELS)
 PROPOSAL_TOOLS = {
     "propose_booking",
     "propose_reschedule",
@@ -50,6 +61,11 @@ PROPOSAL_TOOLS = {
 SUPPORT_REQUEST = re.compile(
     r"\b(?:raise|open|create|file|submit) (?:a |my )?(?:support )?(?:ticket|complaint)\b"
     r"|\bescalate (?:this|to|my)\b",
+    re.I,
+)
+APPOINTMENT_CHANGE = re.compile(
+    r"\b(book|reschedul\w*|cancel|change|move)\b"
+    r"|\b(?:schedule|confirm) (?:an? |my |the )?(?:appointment|visit)\b",
     re.I,
 )
 
@@ -111,6 +127,8 @@ def record_tool(
     status: str,
     started: float,
     items: list[dict[str, Any]],
+    *,
+    transport: str = "mcp",
 ) -> None:
     db.add(
         ToolCall(
@@ -118,7 +136,7 @@ def record_tool(
             name=name,
             status=status,
             items=items,
-            transport="mcp",
+            transport=transport,
             latency_ms=round((monotonic() - started) * 1000),
         )
     )
@@ -202,8 +220,31 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
                 for item in reversed(messages)
             ]
 
+        lookup = appointment_lookup(query)
+        if lookup is not None:
+            with Session(engine) as db, db.begin():
+                active = active_actor(db, run_id)
+                if active is None:
+                    return
+                row, user = active
+                started = monotonic()
+                records = appointment_records(db, user, lookup, limit=1 if lookup == "next" else 9)
+                record_tool(
+                    db,
+                    row,
+                    "get_my_appointments",
+                    "completed",
+                    started,
+                    jsonable_encoder(records[:8]),
+                    transport="local",
+                )
+                row.model = APPOINTMENT_LOOKUP_MODEL
+                finish(db, row, appointment_reply(lookup, records))
+            return
+
         prefix = ""
         citations: list[dict[str, Any]] = []
+        action_requested = bool(APPOINTMENT_CHANGE.search(query) or SUPPORT_REQUEST.search(query))
         if not (settings.ai_provider == "fixture" and query.startswith("fixture tool ")):
             intents, tasks = coordinator(engine, settings, run_id, actor_id, query)
             prefix = "\n\n".join(item["answer"] for item in tasks if item["answer"])
@@ -236,11 +277,7 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
             appointment = next((item for item in tasks if item["name"] == "appointment"), None)
             if prefix and (
                 "appointment" not in intents
-                or (
-                    appointment
-                    and appointment["answer"]
-                    and not re.search(r"\b(book|reschedul\w*|cancel|change|move)\b", query, re.I)
-                )
+                or (appointment and appointment["answer"] and not action_requested)
             ):
                 with Session(engine) as db, db.begin():
                     active = active_actor(db, run_id)
@@ -250,10 +287,31 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
 
         deadline = monotonic() + 65
         tool_count = 0
+        saved_reads: dict[str, int] = {}
         for _ in range(4):
             if monotonic() >= deadline:
                 break
-            content = answer(settings, history)
+            try:
+                content = answer(settings, history)
+            except ProviderError as error:
+                if (
+                    not saved_reads
+                    or action_requested
+                    or error.code not in {"provider_timeout", "provider_unavailable"}
+                ):
+                    raise
+                summary = "\n".join(
+                    f"{READ_RESULT_LABELS[name]}: {count} returned."
+                    for name, count in saved_reads.items()
+                )
+                reply = f"Hospital lookup results\n\n{summary}\n\nThe AI summary is unavailable."
+                with Session(engine) as db, db.begin():
+                    active = active_actor(db, run_id)
+                    if active is not None:
+                        row, _ = active
+                        finish(db, row, assemble(prefix, reply), citations)
+                        row.label = "Lookup results saved"
+                return
             usage = content.pop("_usage", {})
             calls = [
                 part["functionCall"]
@@ -318,6 +376,7 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
                                     citations,
                                 )
                     return
+                saved_reads[name] = saved_reads.get(name, 0) + len(outcome["items"])
                 response: dict[str, Any] = {"name": name, "response": {"items": outcome["items"]}}
                 if "id" in call:
                     response["id"] = call["id"]

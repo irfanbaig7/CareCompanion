@@ -8,13 +8,13 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from app.modules.assistant.appointment_reads import appointment_records
 from app.modules.assistant.models import Approval
 from app.modules.auth.errors import AuthError
 from app.modules.auth.models import User
 from app.modules.hospital.models import Appointment, Doctor, Slot, Ticket, TicketEvent
 from app.modules.hospital.routes import appointment_view, doctor_view, slot_view
 from app.modules.hospital.services import (
-    appointment_scope,
     book,
     change_appointment,
     conflict,
@@ -67,15 +67,7 @@ def read_tool(db: Session, user: User, name: str, args: dict[str, Any]) -> list[
         ]
     if name == "get_my_appointments":
         ToolInput.model_validate(args)
-        results = []
-        for row in db.scalars(
-            appointment_scope(user).order_by(Appointment.created_at.desc()).limit(8)
-        ):
-            view = appointment_view(db, row)
-            results.append(
-                {key: view[key] for key in ("id", "doctor_name", "starts_at", "status", "version")}
-            )
-        return results
+        return appointment_records(db, user)
     raise AuthError(422, "unknown_tool", "That operation is not available to the assistant.")
 
 

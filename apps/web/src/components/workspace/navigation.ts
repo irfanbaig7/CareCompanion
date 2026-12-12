@@ -34,6 +34,8 @@ export function linksFor(role: Role) {
     section,
     icon: sections[section].icon,
     title: section === "patients" && role === "patient" ? "Patient profile" : sections[section].title,
+    navTitle: section === "approvals" ? "Approvals" : section === "documents" ? "Discharge" :
+      section === "patients" && role === "patient" ? "Patient profile" : sections[section].title,
     href: section === "overview" ? dashboardPath(role) : `${dashboardPath(role)}/${section}`,
   }));
 }

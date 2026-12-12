@@ -96,7 +96,7 @@ def run_record(run: Run) -> dict[str, Any]:
     return {
         "id": run.id,
         "status": run.status,
-        "provider": run.provider,
+        "provider": run.execution_provider,
         "model": run.model,
         "error_code": run.error_code,
         "created_at": run.created_at,

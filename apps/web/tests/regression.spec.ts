@@ -60,7 +60,8 @@ for (const role of roles) {
       await expect(menu).toBeVisible();
       if (await menu.getAttribute("aria-expanded") !== "true") await menu.click();
       await expect(menu).toHaveAttribute("aria-expanded", "true");
-      const link = navigation.getByRole("link", { name: title, exact: true });
+      const navTitle = title === "Action approvals" ? "Approvals" : title === "Discharge documents" ? "Discharge" : title;
+      const link = navigation.getByRole("link", { name: navTitle, exact: true });
       await expect(link).toBeVisible();
       await link.click();
       await expect(page.getByRole("heading", { name: title, exact: true }).first()).toBeVisible();
@@ -77,8 +78,8 @@ for (const role of roles) {
 test("patient profile, notifications loading, error recovery and empty state", async ({ page }) => {
   await signIn(page, "patient");
   await page.goto("/dashboard/patient/patients");
-  await page.getByLabel("Fictional contact number").fill("+910000000123");
-  await page.getByLabel("Fictional birth date").fill("1995-02-03");
+  await page.getByLabel("Contact number").fill("+910000000123");
+  await page.getByLabel("Date of birth").fill("1995-02-03");
   await page.getByRole("button", { name: "Save profile" }).click();
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
   const profile = await (await page.request.get("/api/hospital/patients/me")).json();

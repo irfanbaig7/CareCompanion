@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 from typing import Any
 
@@ -7,9 +8,11 @@ import httpx
 from app.core.settings import Settings
 
 ID_PARAMETER = {"type": "string", "description": "UUID returned by a previous tool"}
+logger = logging.getLogger(__name__)
+RETRYABLE_ERRORS = {"provider_error", "provider_unavailable", "provider_timeout", "provider_quota"}
 
 gemini_client = httpx.Client(
-    timeout=httpx.Timeout(12.0, connect=6.0),
+    timeout=httpx.Timeout(20.0, connect=8.0),
     limits=httpx.Limits(max_connections=8, max_keepalive_connections=4, keepalive_expiry=30),
 )
 
@@ -101,7 +104,11 @@ def answer(settings: Settings, history: list[dict[str, Any]]) -> dict[str, Any]:
         "systemInstruction": {"parts": [{"text": SYSTEM}]},
         "contents": history,
         "tools": [{"functionDeclarations": TOOLS}],
-        "generationConfig": {"temperature": 0.15, "maxOutputTokens": 512},
+        "generationConfig": {
+            "temperature": 0.15,
+            "maxOutputTokens": 512,
+            "thinkingConfig": {"thinkingLevel": "MINIMAL"},
+        },
     }
     try:
         try:
@@ -109,6 +116,13 @@ def answer(settings: Settings, history: list[dict[str, Any]]) -> dict[str, Any]:
         except httpx.ConnectTimeout:
             # The connection was never established, so no generation was submitted.
             response = gemini_client.post(url, headers=headers, json=payload)
+        if response.status_code >= 500:
+            logger.warning(
+                "Gemini model %s returned HTTP %d", settings.gemini_model, response.status_code
+            )
+            raise ProviderError(
+                "provider_unavailable", "Gemini is temporarily unavailable. Try again shortly."
+            )
         if response.status_code == 429:
             raise ProviderError(
                 "provider_quota", "The Gemini free quota is busy or exhausted. Try later."
@@ -124,7 +138,15 @@ def answer(settings: Settings, history: list[dict[str, Any]]) -> dict[str, Any]:
         if not isinstance(content, dict) or not isinstance(content.get("parts"), list):
             raise ValueError("Invalid provider response")
         return content | {"_usage": data.get("usageMetadata", {})}
-    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+    except httpx.TimeoutException as error:
+        logger.warning(
+            "Gemini model %s timed out (%s)", settings.gemini_model, type(error).__name__
+        )
+        raise ProviderError(
+            "provider_timeout", "Gemini took too long to respond. Try again."
+        ) from None
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as error:
+        logger.warning("Gemini model %s returned %s", settings.gemini_model, type(error).__name__)
         raise ProviderError(
             "provider_error", "Gemini could not complete the request. Try again."
         ) from None

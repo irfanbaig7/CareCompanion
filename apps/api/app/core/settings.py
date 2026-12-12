@@ -27,7 +27,9 @@ class Settings(BaseSettings):
     login_window_seconds: Annotated[int, Field(ge=10, le=3600)] = 60
     ai_provider: Literal["gemini", "fixture"] = "gemini"
     gemini_api_key: SecretStr | None = None
-    gemini_model: Literal["gemini-3.1-flash-lite"] = "gemini-3.1-flash-lite"
+    gemini_model: Literal["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"] = (
+        "gemini-3.5-flash-lite"
+    )
     policy_similarity_threshold: Annotated[float, Field(ge=0.50, le=0.95)] = 0.68
     supabase_url: str | None = None
     supabase_service_role_key: SecretStr | None = None

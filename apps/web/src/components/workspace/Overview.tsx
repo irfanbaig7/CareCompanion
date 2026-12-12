@@ -12,14 +12,14 @@ import { Failure, primaryClass } from "./WorkspaceUI";
 
 const metrics = new Set<Section>(["appointments", "billing", "support", "doctors", "administration"]);
 const number = new Intl.NumberFormat();
-const roleIntro: Record<Role, { action: Section; description: string }> = {
-  patient: { action: "assistant", description: "Manage your visits, review discharge records, and get help with hospital services." },
+type OperationalRole = Exclude<Role, "patient">;
+const roleIntro: Record<OperationalRole, { action: Section; description: string }> = {
   doctor: { action: "schedule", description: "Manage your availability, see appointments, and review patient discharge records." },
   staff: { action: "patients", description: "Coordinate patients, appointments, invoices, and support requests." },
   admin: { action: "monitoring", description: "Manage hospital settings and policies, and review operational activity." },
 };
 
-export function Overview({ role, title }: { role: Role; title: string }) {
+export function Overview({ role, title }: { role: OperationalRole; title: string }) {
   const [counts, setCounts] = useState<Partial<Record<Section, number>> | null>();
   const [revision, setRevision] = useState(0);
   useEffect(() => {

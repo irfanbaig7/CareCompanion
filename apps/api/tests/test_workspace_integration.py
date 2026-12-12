@@ -3,7 +3,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from secrets import token_urlsafe
 from typing import Any
 from uuid import UUID, uuid4
@@ -14,17 +14,21 @@ from pydantic import SecretStr
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
-from app.core.settings import load_settings
+from app.core.settings import Settings, load_settings
 from app.db.database import database_engine
 from app.main import create_app
+from app.modules.assistant import worker
 from app.modules.assistant.approval_flow import graph
 from app.modules.assistant.coordinator import checkpointer
 from app.modules.assistant.models import Approval
+from app.modules.assistant.provider import ProviderError
+from app.modules.assistant.provider import answer as fixture_answer
 from app.modules.assistant.routes import snapshot
 from app.modules.auth.models import LoginSession, Role
 from app.modules.auth.seed import demo_email, seed_demo_accounts
 from app.modules.hospital.models import Slot
 from app.modules.hospital.seed import seed_hospital
+from app.modules.operations.jobs import HOSPITAL_TIMEZONE
 from app.modules.operations.models import ReminderJob
 
 pytestmark = [
@@ -298,6 +302,112 @@ async def test_multi_intent_graph_uses_scoped_records_and_persists_state(
     assert snapshot(workspace.engine, UUID(run_id), actor_id, session_id) is not None
     assert (await user.change("auth/logout", {})).status_code == 204
     assert snapshot(workspace.engine, UUID(run_id), actor_id, session_id) is None
+
+
+async def test_assistant_retry_reuses_latest_message(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = 0
+
+    def answer(_settings: object, _history: object) -> dict[str, Any]:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ProviderError("provider_unavailable", "Gemini is temporarily unavailable.")
+        return {"role": "model", "parts": [{"text": "Hello from the scheduling assistant."}]}
+
+    monkeypatch.setattr(worker, "answer", answer)
+    user = workspace.patient
+    thread = (await user.change("conversations", {})).json()["id"]
+    first = await user.change(f"conversations/{thread}/runs", {"message": "Hello"})
+    assert first.status_code == 202
+    original_id = first.json()["id"]
+    assert (await user.get(f"runs/{original_id}")).json()["retryable"]
+    route = f"runs/{original_id}/retry"
+    assert (await workspace.other.change(route, {})).status_code == 404
+    first_message = (await user.get(f"conversations/{thread}/messages")).json()[0]
+
+    responses = await asyncio.gather(user.change(route, {}), user.change(route, {}))
+    assert sorted(response.status_code for response in responses) == [202, 409]
+    fresh_id = next(response.json()["id"] for response in responses if response.status_code == 202)
+    assert fresh_id != original_id and attempts == 2
+    run = (await user.get(f"runs/{fresh_id}")).json()
+    assert run["status"] == "completed" and not run["retryable"]
+    messages = (await user.get(f"conversations/{thread}/messages")).json()
+    assert [item["role"] for item in messages] == ["user", "assistant"]
+    assert messages[0]["id"] == first_message["id"]
+    assert messages[0]["run_id"] == fresh_id
+
+
+async def test_assistant_direct_appointment_lookup_is_scoped(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("A standalone lookup should not start Gemini or MCP.")
+
+    monkeypatch.setattr(worker, "answer", unexpected)
+    monkeypatch.setattr(worker, "coordinator", unexpected)
+    monkeypatch.setattr(worker, "invoke", unexpected)
+    patient, other = workspace.patient, workspace.other
+    slots = workspace.slots[:3]
+    bookings = [
+        await browser.change("appointments", {"slot_id": slot_id})
+        for browser, slot_id in zip((patient, other, patient), slots, strict=True)
+    ]
+    assert all(item.status_code == 201 for item in bookings)
+    today = datetime.combine(datetime.now(HOSPITAL_TIMEZONE).date(), time.min, HOSPITAL_TIMEZONE)
+    with Session(workspace.engine) as db, db.begin():
+        starts = (today, today + timedelta(hours=2), today + timedelta(days=1))
+        for slot_id, starts_at in zip(slots, starts, strict=True):
+            slot = db.get(Slot, UUID(slot_id))
+            assert slot is not None
+            slot.starts_at = starts_at
+            slot.ends_at = starts_at + timedelta(minutes=30)
+
+    thread = (await patient.change("conversations", {})).json()["id"]
+    for prompt, booking, label in (
+        ("Do I have any appointments today?", bookings[0], "Your appointments today (IST)"),
+        ("When is my next appointment?", bookings[2], "Your next appointment (IST)"),
+    ):
+        queued = await patient.change(f"conversations/{thread}/runs", {"message": prompt})
+        assert queued.status_code == 202
+        run_id = queued.json()["id"]
+        run = (await patient.get(f"runs/{run_id}")).json()
+        assert run["status"] == "completed" and run["provider"] == "database"
+        assert run["tools"][0]["transport"] == "local"
+        assert [item["id"] for item in run["tools"][0]["items"]] == [booking.json()["id"]]
+        messages = (await patient.get(f"conversations/{thread}/messages")).json()
+        assert label in messages[-1]["content"]
+        assert (await other.get(f"runs/{run_id}")).status_code == 404
+
+
+async def test_assistant_keeps_mcp_read_results_after_provider_timeout(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def answer(settings: Settings, history: list[dict[str, Any]]) -> dict[str, Any]:
+        if "functionResponse" in history[-1]["parts"][0]:
+            raise ProviderError("provider_timeout", "Gemini took too long to respond.")
+        return fixture_answer(settings, history)
+
+    monkeypatch.setattr(worker, "answer", answer)
+    patient = workspace.patient
+    thread = (await patient.change("conversations", {})).json()["id"]
+    queued = await patient.change(
+        f"conversations/{thread}/runs", {"message": "fixture tool list_doctors"}
+    )
+    assert queued.status_code == 202
+    run_id = queued.json()["id"]
+    run = (await patient.get(f"runs/{run_id}")).json()
+    assert run["status"] == "completed"
+    assert run["error_code"] is None and run["approval"] is None
+    tool = run["tools"][0]
+    assert tool["transport"] == "mcp" and tool["status"] == "completed"
+    assert tool["items"]
+    messages = (await patient.get(f"conversations/{thread}/messages")).json()
+    assert [item["role"] for item in messages] == ["user", "assistant"]
+    assert f"Doctor directory: {len(tool['items'])} returned." in messages[-1]["content"]
+    stream = await patient.get(f"runs/{run_id}/events")
+    assert "event: completed" in stream.text and "event: error" not in stream.text
 
 
 async def test_notification_lease_recovery_and_cancellation(workspace: Workspace) -> None:

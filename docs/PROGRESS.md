@@ -1,5 +1,33 @@
 # Progress
 
+## Faster appointment answers
+
+- Standalone questions about today's, tomorrow's, upcoming, and next appointments now go directly to the authenticated patient's records and use IST. The query fetches appointment times and doctor names together. The assistant routes booking, rescheduling, and cancellation through approvals.
+- The old path took 23.97 seconds to complete the synthetic “Do I have any appointments today?” request. The direct lookup passed the date, account-isolation, and routing checks against the existing cloud database. The MCP and approval regression passed, along with backend lint and typing and the frontend production build.
+
+## Gemini recovery and message retry
+
+- Reproduced HTTP 503 from Gemini 3.1 Flash-Lite for synthetic greetings. Gemini 3.5 Flash-Lite answered with the existing Free-tier key and is now the default.
+- The assistant retries the latest failed message through its existing session and quota checks. A retry keeps the original message and creates a new run. Concurrent retries are rejected after the first, and runs with saved approvals are ineligible.
+- Twelve targeted API tests passed, including a live Gemini tool call, the retry race, and MCP and approval behavior. Mobile Chrome recovered a genuine saved failure with one user message and a live reply. Frontend lint, the production build, and backend lint and types passed.
+- A follow-up regression reproduced a Gemini timeout after a completed MCP lookup. The assistant now saves the retrieved records as the reply when only the read-only summary fails. The timeout recovery and Retry integration tests passed. After increasing the Gemini read timeout to 20 seconds, a live mobile Chrome lookup completed without a trailing error.
+
+## Image-free workspace layout
+
+- Removed the decorative background image and its asset. The dark glass workspaces use the full viewport with responsive gutters and natural page scrolling.
+- Aligned the desktop sidebar with the content panel while keeping its navigation sticky on longer pages.
+
+## Patient assistant chat
+
+- Reworked the assistant into a compact conversation list and a dark glass chat stage with a scrollable transcript and pinned composer. Starter chips draft questions for review. The composer grows as needed, sends on Enter, and supports Shift + Enter for newlines.
+- Verified keyboard sending, thread switching, confirmed deletion, focus restoration, live policy citations, and the composer position on mobile and desktop. Frontend lint, type checks, and the production build passed.
+
+## Patient workspace refinement
+
+- Refined all 12 patient routes with a compact navigation rail, balanced glass panels, readable empty states, and a quieter account bar. The overview uses existing endpoints for upcoming visits, pending approvals, activity, and workspace totals.
+- Kept account details tied to the signed-in user. Created a separate synthetic Aarav Sharma sample account for local review and refreshed audited doctor fixture names on the isolated test branch.
+- Chromium verified all routes at 360, 768, 1024, and 1440 CSS pixels. Verified live booking, rescheduling, cancellation, status grouping, directory filtering, policy details, and the assistant composer. The production frontend is running at `http://localhost:3000`.
+
 ## Spatial UI local preview
 
 - Redesigned the four role workspaces, authentication screens, and assistant with floating navigation, frosted panels, electric-blue controls, and a locally bundled architectural backdrop. Forms, record views, status indicators, and confirmation controls share the same dark palette.

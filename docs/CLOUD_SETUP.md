@@ -47,7 +47,7 @@ Require passing web/API CI and successful `verify-test` and `migrate-demo` runs 
 
 Run **Cloud database → verify-test** on `main`. It applies the hospital and assistant migrations on the isolated Neon test database, checks Upstash, seeds fictional records, and tests portal and confirmed assistant appointments in Chromium. The browser suite uses the explicitly labeled test provider and real database operations.
 
-For live Gemini verification, create a Free-tier API key with billing disabled in [Google AI Studio](https://aistudio.google.com/api-keys). Save it as `GEMINI_API_KEY` under **GitHub → CareCompanion → Settings → Environments → carecompanion-test → Environment secrets**. Run **Cloud database → verify-gemini** on `main`. This test calls `gemini-3.1-flash-lite` with a fictional scheduling prompt. The test does not need a new database or Redis credential. Keep the API key server-side.
+For live Gemini verification, create a Free-tier API key with billing disabled in [Google AI Studio](https://aistudio.google.com/api-keys). Save it as `GEMINI_API_KEY` under **GitHub → CareCompanion → Settings → Environments → carecompanion-test → Environment secrets**. Run **Cloud database → verify-gemini** on `main`. The default model is `gemini-3.5-flash-lite`. The test uses a fictional scheduling prompt and needs no database or Redis credential. Keep the API key server-side.
 
 ## Hosted smoke checks after deployment approval
 

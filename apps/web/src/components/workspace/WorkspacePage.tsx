@@ -12,8 +12,9 @@ import { dashboardPath, isRole, roleLabels } from "../../lib/auth-shared";
 import { AuthFrame } from "../auth/AuthFrame";
 import { linksFor } from "./navigation";
 import { Overview } from "./Overview";
+import { PatientOverview } from "./PatientOverview";
 import { WorkspaceShell } from "./WorkspaceShell";
-import { Panel } from "./WorkspaceUI";
+import { Avatar, Panel } from "./WorkspaceUI";
 
 type Search = Record<string, string | string[] | undefined>;
 
@@ -42,7 +43,7 @@ export async function WorkspacePage({ role, requested, search = {} }: {
   let content;
   switch (section) {
     case "overview":
-      content = <Overview role={role} title={title} />;
+      content = role === "patient" ? <PatientOverview title={title} /> : <Overview role={role} title={title} />;
       break;
     case "assistant":
       content = <AssistantWorkspace />;
@@ -67,11 +68,19 @@ export async function WorkspacePage({ role, requested, search = {} }: {
       content = <MonitoringWorkspace />;
       break;
     case "account":
-      content = <Panel title="Your sign-in profile"><dl className="grid gap-4 text-sm sm:grid-cols-2">
-        <div><dt className="text-muted">Name</dt><dd className="mt-1 font-medium">{user.display_name}</dd></div>
-        <div><dt className="text-muted">Email</dt><dd className="mt-1 break-all font-medium">{user.email}</dd></div>
-        <div><dt className="text-muted">Role</dt><dd className="mt-1 font-medium">{roleLabels[role]}</dd></div>
-      </dl></Panel>;
+      content = <Panel title="Your sign-in profile" className="w-full">
+        <div className="flex items-center gap-4 border-b border-edge pb-5">
+          <Avatar name={user.display_name} className="size-12 text-base" />
+          <div className="min-w-0">
+            <p className="text-base font-semibold wrap-anywhere">{user.display_name}</p>
+            <p className="text-sm text-muted">{roleLabels[role]} account</p>
+          </div>
+        </div>
+        <dl className="grid gap-3 pt-5 text-sm sm:grid-cols-2">
+          <div className="care-record p-4"><dt className="text-muted">Name</dt><dd className="mt-1 font-medium wrap-anywhere">{user.display_name}</dd></div>
+          <div className="care-record p-4"><dt className="text-muted">Email</dt><dd className="mt-1 font-medium wrap-anywhere">{user.email}</dd></div>
+        </dl>
+      </Panel>;
       break;
     default:
       content = <HospitalWorkspace user={user} section={section} selectedTicket={identifier(search.ticket)} />;

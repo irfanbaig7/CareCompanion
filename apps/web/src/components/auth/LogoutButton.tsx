@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { signOut } from "../../lib/auth-client";
 import { useClientReady } from "../../lib/use-client-ready";
-import { secondaryClass } from "../workspace/WorkspaceUI";
+import { ghostClass } from "../workspace/WorkspaceUI";
 
 export function LogoutButton() {
   const [busy, setBusy] = useState(false);
@@ -25,7 +25,7 @@ export function LogoutButton() {
 
   return (
     <div className="shrink-0">
-      <button type="button" onClick={logout} disabled={disabled} className={secondaryClass}>
+      <button type="button" onClick={logout} disabled={disabled} className={`${ghostClass} whitespace-nowrap`}>
         {busy ? "Signing out…" : "Sign out"}
       </button>
       {message && <p role="alert" className="mt-2 text-sm text-danger-ink">{message}</p>}

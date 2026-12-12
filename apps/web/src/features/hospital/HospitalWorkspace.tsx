@@ -1,8 +1,11 @@
 "use client";
 
+import { CalendarDays, ChevronDown, CircleHelp, Receipt, Stethoscope } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
-import { Empty, Failure, Field, Loading, Pagination, Panel, Status, controlClass, primaryClass, secondaryClass } from "../../components/workspace/WorkspaceUI";
+import { Avatar, Empty, EmptyState, Failure, Field, Loading, Pagination, Panel, Status, controlClass, ghostClass, primaryClass, secondaryClass } from "../../components/workspace/WorkspaceUI";
+import { isUpcomingAppointment, type Appointment } from "../../lib/appointments";
 import type { UserView } from "../../lib/auth-shared";
 import { useClientReady } from "../../lib/use-client-ready";
 import { workspaceRequest, workspaceResponse, type Page } from "../../lib/workspace-client";
@@ -11,7 +14,6 @@ export type HospitalSection = "patients" | "doctors" | "appointments" | "schedul
 type Patient = { id: string; patient_number: string; display_name: string; email: string; date_of_birth: string | null; contact: string | null };
 type Doctor = { id: string; department_id: string; display_name: string; department: string; specialty: string; active: boolean };
 type Slot = { id: string; starts_at: string; ends_at: string; active: boolean };
-type Appointment = { id: string; doctor_id: string; doctor_name: string; patient_name: string; starts_at: string; status: string; version: number };
 type Bill = { id: string; bill_number: string; status: string; total: string; items: { id: string; description: string; quantity: number; unit_amount: string }[] };
 type Ticket = { id: string; subject: string; description: string; category: string; status: string; priority: string; assigned_to: string | null; events?: { id: string; event_type: string; note: string; created_at: string }[] };
 type Department = { id: string; name: string; active: boolean };
@@ -41,7 +43,7 @@ function useRemote<T>(path: string, version = 0, keepPrevious = false) {
 }
 
 function Results<T>({ path, version, empty, children }: {
-  path: string; version: number; empty: string; children: (rows: T[]) => ReactNode;
+  path: string; version: number; empty: ReactNode; children: (rows: T[]) => ReactNode;
 }) {
   const [page, setPage] = useState(1);
   const [retry, setRetry] = useState(0);
@@ -49,7 +51,7 @@ function Results<T>({ path, version, empty, children }: {
   if (!state) return <Loading />;
   if (state.error) return <Failure message={state.error} retry={() => setRetry((n) => n + 1)} />;
   if (!state.data) return <Failure message="The response was unavailable." />;
-  return <>{state.data.items.length ? children(state.data.items) : <Empty>{empty}</Empty>}
+  return <>{state.data.items.length ? children(state.data.items) : typeof empty === "string" ? <Empty>{empty}</Empty> : empty}
     <Pagination page={page} limit={state.data.limit} total={state.data.total} change={setPage} /></>;
 }
 
@@ -127,11 +129,18 @@ function Profile({ version, refresh }: { version: number; refresh: () => void })
   if (!state) return <Loading />;
   if (!state.data) return <Failure message={state.error ?? "The profile couldn’t be loaded."} retry={refresh} />;
   const patient = state.data;
-  return <Panel title={patient.display_name}>
-    <p className="mb-5 text-sm text-muted">Patient {patient.patient_number} · {patient.email}</p>
+  return <Panel title="Contact and personal details" className="w-full">
+    <div className="mb-5 flex items-center gap-4 border-b border-edge pb-5">
+      <Avatar name={patient.display_name} className="size-12 text-base" />
+      <div className="min-w-0"><p className="font-semibold wrap-anywhere">{patient.display_name}</p>
+        <p className="mt-1 text-sm wrap-anywhere text-muted">{patient.email}</p>
+      </div>
+    </div>
     <ActionForm label="Save profile" done={refresh} reset={false} submit={(form) => mutation("patients/me", { contact: blankToNull(form, "contact"), date_of_birth: blankToNull(form, "date_of_birth") }, "PATCH")}>
-      <Field label="Fictional contact number"><input name="contact" defaultValue={patient.contact ?? ""} className={controlClass} maxLength={32} /></Field>
-      <Field label="Fictional birth date"><input name="date_of_birth" defaultValue={patient.date_of_birth ?? ""} className={controlClass} type="date" max={maxDate} /></Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Contact number"><input name="contact" type="tel" autoComplete="tel" defaultValue={patient.contact ?? ""} className={controlClass} maxLength={32} /></Field>
+        <Field label="Date of birth"><input name="date_of_birth" autoComplete="bday" defaultValue={patient.date_of_birth ?? ""} className={controlClass} type="date" max={maxDate} /></Field>
+      </div>
     </ActionForm>
   </Panel>;
 }
@@ -168,30 +177,76 @@ function BookSlot({ doctorId, user, version, refresh, appointment }: { doctorId:
   </ActionForm>;
 }
 
+const departmentName = (name: string) => name.replace(
+  /^General Medicine (?:qa(?:-[a-z]+)*-[a-f0-9]{8,}|preview-[a-f0-9]{8,}|[0-9]{6,}-[0-9]+)$/i, "General Medicine",
+);
+
+function DoctorCard({ doctor, user, version, refresh, departmentLabel }: {
+  doctor: Doctor; user: UserView; version: number; refresh: () => void; departmentLabel: string;
+}) {
+  const [visited, setVisited] = useState(false);
+  return <Panel className="w-full">
+    <div className="mb-4 flex items-start gap-3">
+      <Avatar name={doctor.display_name.replace(/^Dr\.?\s+/i, "")} className="size-10 text-sm" />
+      <div className="min-w-0">
+        <h2 className="font-semibold tracking-tight wrap-anywhere">{doctor.display_name}</h2>
+        <p className="mt-1 text-sm text-muted">{doctor.specialty}</p>
+        <span className="mt-2 inline-flex rounded-full border border-accent-edge px-2.5 py-1 text-xs text-accent-ink">{departmentLabel}</span>
+      </div>
+    </div>
+    {user.role === "patient" || user.role === "staff" ? <details className="group" onToggle={(event) => {
+      if (event.currentTarget.open) setVisited(true);
+    }}>
+      <summary className={`care-disclosure ${secondaryClass}`}>View and book availability <ChevronDown className="size-4 shrink-0 group-open:rotate-180" aria-hidden="true" /></summary>
+      {visited && <div className="mt-4"><BookSlot doctorId={doctor.id} user={user} version={version} refresh={refresh} /></div>}
+    </details> : <Status value={doctor.active ? "active" : "inactive"} />}
+  </Panel>;
+}
+
 function Doctors({ user, version, refresh }: { user: UserView; version: number; refresh: () => void }) {
   const [department, setDepartment] = useState("");
+  const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
   const choices = useRemote<Page<Department>>("departments?limit=50", version);
-  return <div className="grid gap-4">
-    <Field label="Filter by department"><select className={`${controlClass} max-w-sm`} value={department} onChange={(event) => setDepartment(event.target.value)}>
-      <option value="">All departments</option>
-      {choices?.data?.items.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
-    </select></Field>
-    <Results<Doctor> key={department} path={department ? `doctors?department_id=${department}` : "doctors"} version={version} empty="No doctors match this directory view.">
-    {(rows) => <div className="grid gap-4 lg:grid-cols-2">{rows.map((doctor) => <Panel key={doctor.id} title={doctor.display_name}>
-      <p className="mb-4 text-sm text-muted">{doctor.specialty} · {doctor.department}</p>
-      {user.role === "patient" || user.role === "staff" ? <details>
-        <summary className="mb-3 cursor-pointer font-semibold text-accent-ink">View and book availability</summary>
-        <BookSlot doctorId={doctor.id} user={user} version={version} refresh={refresh} />
-      </details> : <Status value={doctor.active ? "active" : "inactive"} />}
-    </Panel>)}</div>}
-    </Results>
+  const directory = useRemote<Page<Doctor>>(`doctors?page=${page}&limit=12${department ? `&department_id=${department}` : ""}`, version + retry);
+  const departments = choices?.data?.items ?? [];
+  const labels = new Map(departments.map((item) => [item.id, user.role === "patient" ? departmentName(item.name) : item.name]));
+  const used = new Map<string, number>();
+  for (const item of departments) {
+    const label = labels.get(item.id)!;
+    const count = (used.get(label) ?? 0) + 1;
+    used.set(label, count);
+    if (count > 1) labels.set(item.id, `${label} · Team ${count}`);
+  }
+  return <div className="grid w-full gap-4">
+    <Panel className="w-full">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="w-full sm:max-w-xs"><Field label="Filter by department"><select className={controlClass} value={department} onChange={(event) => {
+          setDepartment(event.target.value);
+          setPage(1);
+        }}>
+          <option value="">All departments</option>
+          {departments.map((item) => <option value={item.id} key={item.id}>{labels.get(item.id)}</option>)}
+        </select></Field></div>
+        {directory?.data && <p className="rounded-full border border-accent-edge bg-accent-wash px-3 py-1.5 text-sm text-accent-ink" role="status">
+          {directory.data.total} {directory.data.total === 1 ? "doctor" : "doctors"}
+        </p>}
+      </div>
+      {choices?.error && <p className="mt-2 text-sm text-danger-ink">Departments are temporarily unavailable.</p>}
+    </Panel>
+    {!directory ? <Loading /> : !directory.data ? <Failure message={directory.error ?? "The directory is unavailable."} retry={() => setRetry((value) => value + 1)} />
+      : directory.data.items.length ? <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+        {directory.data.items.map((doctor) => <DoctorCard key={doctor.id} doctor={doctor} user={user} version={version} refresh={refresh}
+          departmentLabel={labels.get(doctor.department_id) ?? (user.role === "patient" ? departmentName(doctor.department) : doctor.department)} />)}
+      </div> : <Panel><EmptyState icon={Stethoscope} title="No doctors found">Try selecting another department.</EmptyState></Panel>}
+    {directory?.data && <Pagination page={page} limit={directory.data.limit} total={directory.data.total} change={setPage} />}
   </div>;
 }
 
 function Reschedule({ item, user, version, refresh }: { item: Appointment; user: UserView; version: number; refresh: () => void }) {
   const [selected, setSelected] = useState(item.doctor_id);
   const options = useRemote<Page<Doctor>>("doctors?limit=50", version);
-  return <details className="space-y-3"><summary className="cursor-pointer font-semibold text-accent-ink">Reschedule</summary>
+  return <details className="group space-y-3"><summary className={`care-disclosure ${secondaryClass}`}>Reschedule <ChevronDown className="size-4 shrink-0 group-open:rotate-180" aria-hidden="true" /></summary>
     <Field label="Doctor"><select className={controlClass} value={selected} onChange={(event) => setSelected(event.target.value)}>
       <option value={item.doctor_id}>{item.doctor_name}</option>
       {options?.data?.items.filter((doctor) => doctor.id !== item.doctor_id).map((doctor) => <option key={doctor.id} value={doctor.id}>{doctor.display_name}</option>)}
@@ -202,17 +257,17 @@ function Reschedule({ item, user, version, refresh }: { item: Appointment; user:
 
 function Appointments({ user, version, refresh }: { user: UserView; version: number; refresh: () => void }) {
   const [now] = useState(() => Date.now());
-  return <Panel title="Appointment records"><Results<Appointment> path="appointments" version={version} empty="No appointments in your scope.">
-    {(rows) => <ul className="divide-y divide-edge">{rows.map((item) => {
+  function list(rows: Appointment[]) {
+    return <ul className="grid gap-3">{rows.map((item) => {
       const future = Date.parse(item.starts_at) > now;
-      return <li key={item.id} className="grid gap-3 py-4">
+      return <li key={item.id} className="care-record grid gap-3 p-4">
         <div className="flex flex-wrap justify-between gap-3"><div>
           <p className="font-semibold">{user.role === "patient" ? item.doctor_name : item.patient_name}</p>
           <p className="text-sm text-muted">{dateTime(item.starts_at)}{user.role === "staff" ? ` · ${item.doctor_name}` : ""}</p>
         </div><Status value={item.status} /></div>
-        {item.status === "confirmed" && future && user.role !== "doctor" && <div className="flex flex-wrap items-start gap-5">
+        {isUpcomingAppointment(item, now) && user.role !== "doctor" && <div className="flex flex-wrap items-start gap-3">
           <Reschedule item={item} user={user} version={version} refresh={refresh} />
-          <details><summary className="cursor-pointer text-sm font-semibold text-danger-ink">Cancel appointment</summary>
+          <details className="group space-y-3"><summary className={`care-disclosure ${ghostClass} text-danger-ink`}>Cancel appointment <ChevronDown className="size-4 shrink-0 group-open:rotate-180" aria-hidden="true" /></summary>
             <ActionForm label="Confirm cancellation" done={refresh} submit={() => mutation(`appointments/${item.id}/cancel`, { version: item.version })} />
           </details>
         </div>}
@@ -221,7 +276,28 @@ function Appointments({ user, version, refresh }: { user: UserView; version: num
           <ActionForm label="Mark no-show" done={refresh} submit={() => mutation(`appointments/${item.id}/no-show`, { version: item.version })} />
         </div>}
       </li>;
-    })}</ul>}
+    })}</ul>;
+  }
+  const empty = user.role === "patient" ? <EmptyState icon={CalendarDays} title="No appointments yet"
+    action={<Link className={secondaryClass} href="/dashboard/patient/doctors">Find a doctor</Link>}>
+    Book with a doctor to see your upcoming and past visits here.
+  </EmptyState> : "No appointments in your scope.";
+  return <Panel title="Appointment records" className="w-full"><Results<Appointment> path="appointments" version={version} empty={empty}>
+    {(rows) => {
+      if (user.role !== "patient") return list(rows);
+      const upcoming = rows.filter((item) => isUpcomingAppointment(item, now)).reverse();
+      const past = rows.filter((item) => !isUpcomingAppointment(item, now));
+      return <div className="grid gap-5">
+        {upcoming.length > 0 && <section aria-label="Upcoming appointments">
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><span className="size-2 rounded-full bg-accent" aria-hidden="true" />Upcoming</h3>
+          {list(upcoming)}
+        </section>}
+        {past.length > 0 && <section aria-label="Past and cancelled appointments">
+          <h3 className="mb-3 text-sm font-semibold text-secondary">Past and cancelled</h3>
+          {list(past)}
+        </section>}
+      </div>;
+    }}
   </Results></Panel>;
 }
 
@@ -253,8 +329,11 @@ function Schedule({ version, refresh }: { version: number; refresh: () => void }
 
 function Billing({ user, version, refresh }: { user: UserView; version: number; refresh: () => void }) {
   const [lineCount, setLineCount] = useState(1);
-  return <div className="grid gap-5 xl:grid-cols-[1fr_minmax(0,22rem)]">
-    <Panel title="Itemized bills"><Results<Bill> path="bills" version={version} empty="No invoices are available.">
+  const empty = user.role === "patient" ? <EmptyState icon={Receipt} title="No invoices are available.">
+    Itemized charges will appear here when the hospital issues a bill.
+  </EmptyState> : "No invoices are available.";
+  return <div className={`grid w-full gap-5 ${user.role === "staff" ? "xl:grid-cols-[1fr_minmax(0,22rem)]" : ""}`}>
+    <Panel title="Itemized bills"><Results<Bill> path="bills" version={version} empty={empty}>
       {(rows) => <div className="divide-y divide-edge">{rows.map((bill) => <article key={bill.id} className="grid gap-3 py-3">
         <div className="flex flex-wrap justify-between gap-2"><p className="break-all font-medium">{bill.bill_number}</p><Status value={bill.status} /></div>
         <ul className="text-sm text-secondary">{bill.items.map((item) => <li key={item.id}>{item.description} · {item.quantity} × ₹{item.unit_amount}</li>)}</ul>
@@ -303,11 +382,14 @@ function TicketThread({ id, user, version, refresh }: { id: string; user: UserVi
 
 function Support({ user, version, refresh, selectedTicket }: { user: UserView; version: number; refresh: () => void; selectedTicket?: string }) {
   const [open, setOpen] = useState<string>();
-  return <div className="grid gap-5 lg:grid-cols-[1fr_minmax(0,22rem)]">
-    {selectedTicket && <div className="lg:col-span-2"><Panel title="Ticket details">
+  const empty = user.role === "patient" ? <div className="grid flex-1">
+    <EmptyState icon={CircleHelp} title="No support tickets yet.">Open a ticket for help with a visit, bill, or hospital service.</EmptyState>
+  </div> : "No support tickets yet.";
+  return <div className="grid w-full gap-4 xl:grid-cols-2">
+    {selectedTicket && <div className="xl:col-span-2"><Panel title="Ticket details">
       <TicketThread id={selectedTicket} user={user} version={version} refresh={refresh} />
     </Panel></div>}
-    <Panel title="Ticket inbox"><Results<Ticket> path="tickets" version={version} empty="No support tickets yet.">
+    <Panel title="Ticket inbox" className="flex flex-col"><Results<Ticket> path="tickets" version={version} empty={empty}>
       {(rows) => <div className="divide-y divide-edge">{rows.map((item) => <section key={item.id} className="py-3">
         <button type="button" aria-expanded={open === item.id} onClick={() => setOpen((current) => current === item.id ? undefined : item.id)} className="care-control flex w-full flex-wrap items-center justify-between gap-2 px-2 text-left font-semibold text-accent-ink">
           <span className="min-w-0 wrap-anywhere">{item.subject}</span><Status value={item.status} />

@@ -32,6 +32,8 @@ The `/api/v1` routes cover departments, doctors and availability, patient profil
 
 `POST /api/v1/conversations/{id}/runs` starts a run for the signed-in patient. Poll `GET /api/v1/runs/{id}` or follow `GET /api/v1/runs/{id}/events` for progress and results. Conversations, runs and proposals are accessible only to their owner. To confirm a proposed appointment action, post the proposal's current version and payload hash to `/api/v1/approvals/{id}/approve`. The API checks ownership and expiry, then executes the action through the hospital service. Subsequent approvals return the existing outcome.
 
+`POST /api/v1/runs/{id}/retry` starts a new attempt for the latest message after a retryable provider failure. It reuses the saved message, counts against the existing request limit, and rejects attempts that already have an approval.
+
 Assistant messages include saved citations and stream a `citation` event before the response text. Policy citations identify a policy version and source chunk. Discharge citations point only to the patient's clinician-published document. The internal MCP transport discovers and invokes its narrow tools over stdio with a signed, short-lived actor and run reference. The monitoring API exposes the transport and outcome with redacted tool arguments.
 
 ## Policies, documents, and operations

@@ -8,6 +8,7 @@ from pydantic import SecretStr
 
 from app.core.settings import Settings, load_settings
 from app.modules.assistant import provider
+from app.modules.assistant.appointment_reads import appointment_lookup
 from app.modules.assistant.mcp_tools import exchange, invoke
 from app.modules.assistant.provider import ProviderError, answer
 from app.modules.assistant.worker import safe_text
@@ -48,6 +49,26 @@ def test_mcp_scope_fields_are_rejected_before_transport() -> None:
     assert failure.value.code == "invalid_tool_data"
 
 
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Do I have any appointments today?", "today"),
+        ("Please list my appointments for tomorrow.", "tomorrow"),
+        ("When is my next appointment?", "next"),
+        ("What are my upcoming appointments?", "upcoming"),
+        ("My appointments", "recent"),
+        ("Show my appointments and my bills", None),
+        ("Cancel my appointment today", None),
+        ("My appointment was cancelled", None),
+        ("Show Sam's appointments", None),
+    ],
+)
+def test_appointment_lookup_only_handles_standalone_reads(
+    message: str, expected: str | None
+) -> None:
+    assert appointment_lookup(message) == expected
+
+
 def test_provider_outage_has_safe_error(monkeypatch: pytest.MonkeyPatch) -> None:
     request = httpx.Request("POST", "https://provider.example.test")
     response = httpx.Response(503, request=request, text="Private fixture diagnostic.")
@@ -57,7 +78,7 @@ def test_provider_outage_has_safe_error(monkeypatch: pytest.MonkeyPatch) -> None
             Settings(_env_file=None, gemini_api_key=SecretStr("synthetic-key")),
             [{"role": "user", "parts": [{"text": "List fictional doctors."}]}],
         )
-    assert error.value.code == "provider_error"
+    assert error.value.code == "provider_unavailable"
     assert "diagnostic" not in error.value.message
 
 

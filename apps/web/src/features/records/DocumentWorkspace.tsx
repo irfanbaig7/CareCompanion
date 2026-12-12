@@ -1,9 +1,10 @@
 "use client";
 
+import { FileText } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
-import { controlClass, Empty, Failure, Field, Loading, Pagination, Panel, primaryClass, secondaryClass, Status } from "../../components/workspace/WorkspaceUI";
+import { controlClass, Empty, EmptyState, Failure, Field, Loading, Pagination, Panel, primaryClass, secondaryClass, Status } from "../../components/workspace/WorkspaceUI";
 import { workspaceRequest, workspaceResponse, type Page } from "../../lib/workspace-client";
 import { dateTime, failureMessage, useRecord } from "./record-client";
 
@@ -259,10 +260,11 @@ export function DocumentWorkspace({ doctor, documentId, sourcePage }: {
 
   return <div className="space-y-5">
     <div className={doctor ? "grid gap-5 lg:grid-cols-2" : ""}>
-      <Panel title={doctor ? "Assigned patient documents" : "Your published documents"}>
+      <Panel title={doctor ? "Assigned patient documents" : "Your published documents"} className="w-full">
         {!records ? <Loading>Loading documents…</Loading> : records.error !== undefined
           ? <Failure message={records.error} retry={refresh} /> : <>
-            {!records.data.items.length && <Empty>{doctor ? "No documents are available for your assigned patients." : "Your reviewed discharge documents will appear here after publication."}</Empty>}
+            {!records.data.items.length && (doctor ? <Empty>No documents are available for your assigned patients.</Empty>
+              : <EmptyState icon={FileText} title="No discharge documents yet">Your reviewed discharge documents will appear here after publication.</EmptyState>)}
             <ul className="divide-y divide-edge">
               {records.data.items.map((document) => <li key={document.id} className="flex flex-wrap items-center justify-between gap-2 py-3 first:pt-0">
                 <div>

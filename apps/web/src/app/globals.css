@@ -26,7 +26,6 @@
 
 :root {
   color-scheme: dark;
-  --spatial-room: url("/spatial-room.webp");
   --glass-line: rgb(217 233 255 / 0.22);
   --glass-sheen: inset 0 1px 0 rgb(241 247 255 / 0.1);
   --glass-shadow: 0 24px 64px -20px rgb(0 0 0 / 0.8);
@@ -44,22 +43,17 @@
 }
 
 @layer components {
-  .spatial-background {
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    background:
-      linear-gradient(180deg, rgb(5 9 17 / 0.36), rgb(7 11 18 / 0.52)),
-      radial-gradient(ellipse at 8% 56%, rgb(122 164 220 / 0.22), transparent 62%),
-      var(--spatial-room, none) center / cover no-repeat,
-      linear-gradient(145deg, #263345, #10141c 56%, #24303b);
-  }
-
   .spatial-frame {
     width: min(100%, 92rem);
     margin-inline: auto;
     padding: clamp(0.75rem, 2.8vw, 2.75rem);
+  }
+
+  .workspace-frame {
+    display: flex;
+    min-height: 100dvh;
+    flex-direction: column;
+    padding: clamp(0.5rem, 1.35vw, 1.25rem);
   }
 
   .spatial-window, .spatial-bar, .spatial-dock, .spatial-menu {
@@ -83,9 +77,17 @@
 
   .spatial-layout { display: grid; gap: 0.75rem; align-items: start; }
 
+  .workspace-frame .spatial-layout { flex: 1; }
+
   .spatial-content {
     padding: clamp(1rem, 3vw, 2.75rem);
     min-width: 0;
+  }
+
+  .workspace-frame .spatial-content {
+    align-self: stretch;
+    width: 100%;
+    padding: clamp(0.75rem, 1.5vw, 1.5rem);
   }
 
   .spatial-heading {
@@ -247,10 +249,66 @@
   }
 
   .care-surface summary { min-height: 2.75rem; align-content: center; }
+  summary.care-disclosure { list-style: none; }
+  summary.care-disclosure::-webkit-details-marker { display: none; }
+
+  .patient-workspace .spatial-bar, .patient-workspace .spatial-dock {
+    border-radius: 1rem;
+    border-color: rgb(255 255 255 / 0.13);
+    background: rgb(15 23 42 / 0.78);
+    box-shadow: 0 12px 28px -20px rgb(0 0 0 / 0.7);
+  }
+
+  .patient-workspace .spatial-content {
+    background: rgb(8 13 23 / 0.54);
+    border-radius: 1.25rem;
+    border-color: rgb(255 255 255 / 0.1);
+    box-shadow: none;
+  }
+
+  .patient-workspace .spatial-heading { font-size: clamp(1.75rem, 3vw, 2.5rem); }
+
+  .patient-workspace .care-surface {
+    border-color: rgb(255 255 255 / 0.1);
+    border-radius: 1rem;
+    background: rgb(22 31 48 / 0.72);
+    box-shadow: none;
+  }
+
+  .patient-workspace .care-record {
+    border-color: rgb(255 255 255 / 0.1);
+    background: rgb(9 15 27 / 0.45);
+    box-shadow: none;
+  }
+
+  .patient-workspace .spatial-tile:hover {
+    border-color: var(--color-accent-edge);
+    background-color: rgb(126 166 255 / 0.1);
+  }
+
+  .assistant-workspace { --assistant-height: clamp(21rem, calc(100dvh - 16.5rem), 48rem); }
+
+  .assistant-glass {
+    border: 1px solid rgb(255 255 255 / 0.1);
+    border-radius: 1rem;
+    background: rgb(15 23 42 / 0.65);
+    backdrop-filter: blur(12px);
+  }
+
+  .assistant-stage { height: var(--assistant-height); }
+
+  @media (min-width: 48rem) {
+    .assistant-workspace { --assistant-height: clamp(25rem, calc(100dvh - 16rem), 48rem); }
+    .assistant-threads { height: var(--assistant-height); }
+  }
 
   @media (min-width: 64rem) {
     .spatial-layout { grid-template-columns: 12.5rem minmax(0, 1fr); gap: 1rem; }
-    .spatial-dock { position: sticky; top: 1rem; max-height: calc(100dvh - 2rem); overflow-y: auto; }
+    .spatial-dock { align-self: stretch; }
+  }
+
+  @media (min-width: 64rem) and (min-height: 38rem) {
+    .spatial-dock > nav { position: sticky; top: 1rem; }
   }
 
   @media (prefers-reduced-transparency: reduce) {
@@ -258,10 +316,17 @@
       background: linear-gradient(148deg, #2a3545, #141b27 62%, #202c3d);
       backdrop-filter: none;
     }
+    .patient-workspace .spatial-bar, .patient-workspace .spatial-dock,
+    .patient-workspace .spatial-content, .patient-workspace .care-surface {
+      background: #182133;
+    }
+    .assistant-glass {
+      background: #151e30;
+      backdrop-filter: none;
+    }
   }
 
   @media (forced-colors: active) {
-    .spatial-background { display: none; }
     .spatial-nav-link[aria-current="page"] { border-color: Highlight; }
   }
 }

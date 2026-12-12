@@ -1,5 +1,6 @@
 import json
 import re
+from hashlib import sha256
 from os import environ
 from uuid import uuid4
 
@@ -17,6 +18,15 @@ from app.modules.auth.security import correct_password
 def demo_email(role: Role, cohort: str | None = None) -> str:
     local_part = f"{role.value}-{cohort}" if cohort else role.value
     return f"{local_part}@{DEMO_DOMAIN}"
+
+
+def demo_doctor_name(email: str) -> str:
+    given_names = ("Meera", "Ananya", "Nisha", "Riya", "Arjun", "Karan", "Ishaan", "Neel")
+    surnames = ("Patel", "Rao", "Iyer", "Shah", "Sen", "Nair", "Kapoor", "Mehta")
+    name_key = sha256(email.encode()).digest()
+    return (
+        f"Dr. {given_names[name_key[0] % len(given_names)]} {surnames[name_key[1] % len(surnames)]}"
+    )
 
 
 def seed_demo_accounts(
@@ -41,7 +51,9 @@ def seed_demo_accounts(
             user = create_user(
                 db,
                 email=email,
-                display_name=f"Demo {role.value.title()}",
+                display_name=demo_doctor_name(email)
+                if role == Role.DOCTOR
+                else f"Demo {role.value.title()}",
                 password=password,
                 role=role,
             )
