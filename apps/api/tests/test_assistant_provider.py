@@ -8,7 +8,7 @@ from pydantic import SecretStr
 
 from app.core.settings import Settings, load_settings
 from app.modules.assistant import provider
-from app.modules.assistant.appointment_reads import appointment_lookup
+from app.modules.assistant.appointment_reads import appointment_lookup, appointment_preparation
 from app.modules.assistant.mcp_tools import exchange, invoke
 from app.modules.assistant.provider import ProviderError, answer
 from app.modules.assistant.worker import safe_text
@@ -69,17 +69,63 @@ def test_appointment_lookup_only_handles_standalone_reads(
     assert appointment_lookup(message) == expected
 
 
-def test_provider_outage_has_safe_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    request = httpx.Request("POST", "https://provider.example.test")
-    response = httpx.Response(503, request=request, text="Private fixture diagnostic.")
-    monkeypatch.setattr(provider.gemini_client, "post", lambda *args, **kwargs: response)
-    with pytest.raises(ProviderError) as error:
-        answer(
-            Settings(_env_file=None, gemini_api_key=SecretStr("synthetic-key")),
-            [{"role": "user", "parts": [{"text": "List fictional doctors."}]}],
-        )
-    assert error.value.code == "provider_unavailable"
-    assert "diagnostic" not in error.value.message
+@pytest.mark.parametrize(
+    ("message", "matches"),
+    [
+        ("ok any pre requment for checkup", True),
+        ("Okay, any pre-requirements for my check-up?", True),
+        ("What should I bring to my appointment?", True),
+        ("How should I prepare for the visit?", True),
+        ("How should I prepare for my appointment and cancel tomorrow's visit?", False),
+        ("What dosage should I take for a checkup?", False),
+    ],
+)
+def test_appointment_preparation_only_routes_standalone_questions(
+    message: str, matches: bool
+) -> None:
+    assert (appointment_preparation(message) is not None) == matches
+
+
+@pytest.mark.parametrize(
+    ("statuses", "headers", "error_code"),
+    [
+        ([503, 200], {}, None),
+        ([503, 503], {}, "provider_unavailable"),
+        ([503], {"Retry-After": "30"}, "provider_unavailable"),
+        ([429], {}, "provider_quota"),
+        ([403], {}, "provider_access"),
+    ],
+)
+def test_provider_only_retries_transient_outage_once(
+    monkeypatch: pytest.MonkeyPatch,
+    statuses: list[int],
+    headers: dict[str, str],
+    error_code: str | None,
+) -> None:
+    content = {"role": "model", "parts": [{"text": "Fictional directory."}]}
+    delays: list[float] = []
+    requests = iter(statuses)
+
+    def send(_request: httpx.Request) -> httpx.Response:
+        status = next(requests)
+        if status == 200:
+            return httpx.Response(200, json={"candidates": [{"content": content}]})
+        return httpx.Response(status, headers=headers, text="Private fixture diagnostic.")
+
+    with httpx.Client(transport=httpx.MockTransport(send)) as client:
+        monkeypatch.setattr(provider, "gemini_client", client)
+        monkeypatch.setattr(provider, "sleep", delays.append)
+        settings = Settings(_env_file=None, gemini_api_key=SecretStr("synthetic-key"))
+        history = [{"role": "user", "parts": [{"text": "List fictional doctors."}]}]
+        if error_code is None:
+            assert answer(settings, history)["parts"] == content["parts"]
+        else:
+            with pytest.raises(ProviderError) as error:
+                answer(settings, history)
+            assert error.value.code == error_code
+            assert "diagnostic" not in error.value.message
+    assert next(requests, None) is None
+    assert len(delays) == len(statuses) - 1
 
 
 def test_provider_retries_before_request_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:

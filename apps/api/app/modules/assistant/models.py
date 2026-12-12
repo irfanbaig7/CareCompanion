@@ -10,6 +10,7 @@ from app.db.database import Base
 from app.modules.hospital.models import Identified
 
 APPOINTMENT_LOOKUP_MODEL = "appointment_lookup"
+APPOINTMENT_PREPARATION_MODEL = "appointment_preparation"
 
 
 class Conversation(Identified, Base):
@@ -36,7 +37,11 @@ class Run(Identified, Base):
 
     @property
     def execution_provider(self) -> str:
-        return "database" if self.model == APPOINTMENT_LOOKUP_MODEL else self.provider
+        if self.model == APPOINTMENT_LOOKUP_MODEL:
+            return "database"
+        if self.model == APPOINTMENT_PREPARATION_MODEL:
+            return "local"
+        return self.provider
 
 
 class Message(Identified, Base):

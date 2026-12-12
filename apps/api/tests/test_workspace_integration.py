@@ -381,6 +381,42 @@ async def test_assistant_direct_appointment_lookup_is_scoped(
         assert (await other.get(f"runs/{run_id}")).status_code == 404
 
 
+async def test_assistant_recovers_failed_checkup_preparation_without_gemini(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unavailable(*_args: Any) -> Any:
+        raise ProviderError("provider_unavailable", "Gemini is temporarily unavailable.")
+
+    def unexpected(*_args: Any) -> Any:
+        raise AssertionError("Checkup preparation guidance should run locally.")
+
+    user = workspace.patient
+    thread = (await user.change("conversations", {})).json()["id"]
+    prompt = "ok any pre requment for checkup"
+    with monkeypatch.context() as legacy:
+        legacy.setattr(worker, "appointment_preparation", lambda _message: None)
+        legacy.setattr(worker, "answer", unavailable)
+        initial = await user.change(f"conversations/{thread}/runs", {"message": prompt})
+        assert initial.status_code == 202
+    run_id = initial.json()["id"]
+    failed = (await user.get(f"runs/{run_id}")).json()
+    assert failed["status"] == "failed" and failed["retryable"]
+
+    monkeypatch.setattr(worker, "answer", unexpected)
+    monkeypatch.setattr(worker, "coordinator", unexpected)
+    retried = await user.change(f"runs/{run_id}/retry", {})
+    assert retried.status_code == 202
+    recovery_id = retried.json()["id"]
+    run = (await user.get(f"runs/{recovery_id}")).json()
+    assert run["status"] == "completed" and run["provider"] == "local"
+    assert run["tools"] == [] and run["approval"] is None
+    messages = (await user.get(f"conversations/{thread}/messages")).json()
+    assert [message["role"] for message in messages] == ["user", "assistant"]
+    assert messages[0]["content"] == prompt and "Contact the clinic" in messages[1]["content"]
+    events = await user.get(f"runs/{recovery_id}/events")
+    assert "event: completed" in events.text and "event: error" not in events.text
+
+
 async def test_assistant_keeps_mcp_read_results_after_provider_timeout(
     workspace: Workspace, monkeypatch: pytest.MonkeyPatch
 ) -> None:

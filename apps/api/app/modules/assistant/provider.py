@@ -1,6 +1,8 @@
 import json
 import logging
 import re
+from random import uniform
+from time import monotonic, sleep
 from typing import Any
 
 import httpx
@@ -10,9 +12,10 @@ from app.core.settings import Settings
 ID_PARAMETER = {"type": "string", "description": "UUID returned by a previous tool"}
 logger = logging.getLogger(__name__)
 RETRYABLE_ERRORS = {"provider_error", "provider_unavailable", "provider_timeout", "provider_quota"}
+GEMINI_TIMEOUT = 20.0
 
 gemini_client = httpx.Client(
-    timeout=httpx.Timeout(20.0, connect=8.0),
+    timeout=httpx.Timeout(GEMINI_TIMEOUT, connect=8.0),
     limits=httpx.Limits(max_connections=8, max_keepalive_connections=4, keepalive_expiry=30),
 )
 
@@ -110,12 +113,25 @@ def answer(settings: Settings, history: list[dict[str, Any]]) -> dict[str, Any]:
             "thinkingConfig": {"thinkingLevel": "MINIMAL"},
         },
     }
+    started = monotonic()
     try:
         try:
             response = gemini_client.post(url, headers=headers, json=payload)
         except httpx.ConnectTimeout:
             # The connection was never established, so no generation was submitted.
             response = gemini_client.post(url, headers=headers, json=payload)
+        else:
+            if response.status_code == 503 and "Retry-After" not in response.headers:
+                delay = uniform(1.0, 1.25)
+                remaining = GEMINI_TIMEOUT - (monotonic() - started) - delay
+                if remaining >= 3.0:
+                    logger.info(
+                        "Gemini model %s returned HTTP 503; retrying once", settings.gemini_model
+                    )
+                    sleep(delay)
+                    response = gemini_client.post(
+                        url, headers=headers, json=payload, timeout=min(8.0, remaining)
+                    )
         if response.status_code >= 500:
             logger.warning(
                 "Gemini model %s returned HTTP %d", settings.gemini_model, response.status_code

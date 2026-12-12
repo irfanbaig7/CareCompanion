@@ -12,13 +12,21 @@ from sqlalchemy.orm import Session
 from app.core.settings import Settings
 from app.modules.assistant.appointment_reads import (
     appointment_lookup,
+    appointment_preparation,
     appointment_records,
     appointment_reply,
 )
 from app.modules.assistant.approval_flow import change_wait
 from app.modules.assistant.coordinator import coordinator
 from app.modules.assistant.mcp_tools import invoke
-from app.modules.assistant.models import APPOINTMENT_LOOKUP_MODEL, Approval, Message, Run, ToolCall
+from app.modules.assistant.models import (
+    APPOINTMENT_LOOKUP_MODEL,
+    APPOINTMENT_PREPARATION_MODEL,
+    Approval,
+    Message,
+    Run,
+    ToolCall,
+)
 from app.modules.assistant.provider import ProviderError, answer
 from app.modules.auth.errors import AuthError
 from app.modules.auth.models import AuditLog, Role, User
@@ -212,6 +220,11 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
                 finish(db, row, warning)
                 return
             query, actor_id = messages[0].content, row.actor_id
+            preparation = appointment_preparation(query)
+            if preparation is not None:
+                row.model = APPOINTMENT_PREPARATION_MODEL
+                finish(db, row, preparation)
+                return
             history = [
                 {
                     "role": "model" if item.role == "assistant" else "user",

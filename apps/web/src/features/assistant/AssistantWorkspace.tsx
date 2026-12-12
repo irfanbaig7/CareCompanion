@@ -15,7 +15,7 @@ type Message = { id: string; role: "user" | "assistant"; content: string; run_id
 type ResultItem = { id?: string; display_name?: string; specialty?: string; doctor_name?: string; starts_at?: string; status?: string };
 type ToolResult = { name: string; status: string; transport?: string; items: ResultItem[] };
 type Run = {
-  id: string; status: string; provider: "fixture" | "gemini" | "database"; label: string;
+  id: string; status: string; provider: "fixture" | "gemini" | "database" | "local"; label: string;
   tools: ToolResult[]; approval?: Approval; retryable: boolean; conversation_title?: string;
 };
 type RunEvent = { status?: string; label?: string; provider?: string; text?: string };

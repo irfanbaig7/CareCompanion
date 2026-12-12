@@ -1,5 +1,11 @@
 # Progress
 
+## Checkup preparation and Gemini 503 recovery
+
+- Confirmed Gemini 3.5 Flash-Lite returned HTTP 503. The API now retries once after a short delay when time remains and Gemini has supplied no retry schedule. It retains the existing error if the service remains unavailable.
+- Standalone checkup-preparation questions now direct patients to confirm visit instructions with the clinic. Retrying a previously failed preparation message saves the guidance in the same conversation without duplicating the message or calling Gemini.
+- Passed 31 assistant tests, including the failed-message recovery on isolated Neon and Upstash and a live Gemini Free-tier tool call. API lint, formatting and types, frontend lint and production build, and the mobile Chrome check passed. The exact reported prompt returned guidance in 6.60 seconds with no Retry alert.
+
 ## Faster appointment answers
 
 - Standalone questions about today's, tomorrow's, upcoming, and next appointments now go directly to the authenticated patient's records and use IST. The query fetches appointment times and doctor names together. The assistant routes booking, rescheduling, and cancellation through approvals.

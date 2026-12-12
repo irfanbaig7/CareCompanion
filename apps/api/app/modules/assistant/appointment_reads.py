@@ -18,6 +18,13 @@ APPOINTMENT_LIST = re.compile(
     r"appointments?(?: (?:on |for )?(today|tomorrow))?(?: please)?"
 )
 NEXT_APPOINTMENT = re.compile(r"(?:when|what time) is (?:my|the) next appointment")
+APPOINTMENT_PREPARATION = re.compile(
+    r"(?:(?:ok(?:ay)?|also|and)[,.]? )?(?:"
+    r"(?:what should i bring|how (?:should|do) i prepare) (?:to|for)"
+    r"|(?:are there )?any (?:pre[ -]?)?requ(?:irement|ment)s? for"
+    r"|any prerequisites? for"
+    r") (?:my |the |a |an )?(?:check[ -]?up|appointment|visit)(?: please)?"
+)
 LOOKUP_TITLES: dict[AppointmentLookup, str] = {
     "recent": "Your recent appointments",
     "today": "Your appointments today",
@@ -54,6 +61,16 @@ def appointment_lookup(query: str) -> AppointmentLookup | None:
     if period in {"upcoming", "future"}:
         return "upcoming"
     return "recent"
+
+
+def appointment_preparation(query: str) -> str | None:
+    sentence = " ".join(query.strip().rstrip("?.!").lower().split())
+    if APPOINTMENT_PREPARATION.fullmatch(sentence):
+        return (
+            "Preparation depends on your visit. Contact the clinic or open a support ticket "
+            "to confirm what to bring and whether you need to do anything before your appointment."
+        )
+    return None
 
 
 def appointment_records(
