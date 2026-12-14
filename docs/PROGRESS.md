@@ -4,7 +4,8 @@
 
 - Selected Gemini 3.5 Flash-Lite → Gemini 3.6 Flash → Groq GPT-OSS 20B. Both selected Gemini models are stable, accept tool calls on the Free tier, and have no published shutdown date. Gemini 3.1 Flash-Lite remains a legacy configuration option and is scheduled to retire on 7 May 2027. [Model lifecycle](https://aistudio.google.com/docs/deprecations#gemini-3-models), [selection and quotas](CLOUD_SETUP.md#assistant-models-and-free-quotas)
 - Honor Google's quota retry hints and surface the cooldown in the admin run trace. When a fallback takes over after a tool call, its context includes the validated lookup inputs and results, including empty results. The worker reuses identical MCP reads within the run.
-- The focused suite passed 31 tests, including live primary tool calling, a live Gemini 3.6 Flash tool exchange after an injected primary 503, and MCP deduplication after switching models on the isolated test database. Backend lint and types and the frontend production build passed. The live Groq case was skipped because its Free-plan `GROQ_API_KEY` was absent. The masked local prompt saves it to the ignored root `.env`.
+- The focused suite passed 31 tests, including live primary tool calling, a live Gemini 3.6 Flash tool exchange after an injected primary 503, and MCP deduplication after switching models on the isolated test database. Backend lint and types, the frontend production build, and [GitHub CI](https://github.com/irfanbaig7/CareCompanion/actions/runs/49198699762) passed.
+- After the masked prompt saved a Groq Free-plan key to the ignored root `.env`, the live Groq tool exchange passed with both Gemini models forced unavailable. An additional live check carried a tool request from Gemini to Groq after injected 503s. Groq answered from the supplied synthetic tool result without asking to run the tool again.
 
 ## Initial assistant model failover
 
