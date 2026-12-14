@@ -89,16 +89,18 @@ jobs:
           python-version: "3.14"
       - run: python -m pip install uv==0.13.13
       - run: uv sync --locked --project apps/api
-      - name: Verify Gemini with a fictional prompt
+      - name: Verify live model failover with fictional tool data
         working-directory: apps/api
         env:
           APP_ENV: test
           AI_PROVIDER: gemini
           RUN_LIVE_GEMINI: "1"
+          RUN_LIVE_FAILOVER: "1"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
           : "${GEMINI_API_KEY:?Set the Free-tier GEMINI_API_KEY in the carecompanion-test environment.}"
-          uv run --locked pytest tests/test_assistant_provider.py::test_live_gemini -q
+          uv run --locked pytest tests/test_assistant_provider.py -k 'test_live_gemini or test_live_failover' -q
 
   migrate-demo:
     if: github.ref == 'refs/heads/main' && inputs.operation == 'migrate-demo'

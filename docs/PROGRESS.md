@@ -1,6 +1,19 @@
 # Progress
 
-## Checkup preparation and Gemini 503 recovery
+## Assistant model review and quota handling · 14 December 2026
+
+- Selected Gemini 3.5 Flash-Lite → Gemini 3.6 Flash → Groq GPT-OSS 20B. Both selected Gemini models are stable, accept tool calls on the Free tier, and have no published shutdown date. Gemini 3.1 Flash-Lite remains a legacy configuration option and is scheduled to retire on 7 May 2027. [Model lifecycle](https://aistudio.google.com/docs/deprecations#gemini-3-models), [selection and quotas](CLOUD_SETUP.md#assistant-models-and-free-quotas)
+- Honor Google's quota retry hints and surface the cooldown in the admin run trace. When a fallback takes over after a tool call, its context includes the validated lookup inputs and results, including empty results. The worker reuses identical MCP reads within the run.
+- The focused suite passed 31 tests, including live primary tool calling, a live Gemini 3.6 Flash tool exchange after an injected primary 503, and MCP deduplication after switching models on the isolated test database. Backend lint and types and the frontend production build passed. The live Groq case was skipped because its Free-plan `GROQ_API_KEY` was absent. The masked local prompt saves it to the ignored root `.env`.
+
+## Initial assistant model failover
+
+- Added Gemini 3.5 Flash-Lite → Gemini 3.1 Flash-Lite → Groq GPT-OSS 20B when `GROQ_API_KEY` is configured. The generation path uses bounded backoff, per-process model circuit breakers, provider-compatible conversation history, and the existing Retry action when all candidates are unavailable.
+- A fallback reuses completed MCP reads and leaves patient scope, LangGraph routing, RAG citations, SSE, and approval enforcement in the application. Checkup preparation now uses normal assistant generation. Previously displayed private document summaries stay out of external model history.
+- The Admin run trace records the model, provider, latency, HTTP status, sanitized error code, fallback outcome, and available token counts. Additive migration `0009_provider_attempts` was applied to isolated Neon. The focused suites passed 35 tests, including MCP deduplication, LangGraph routing, approval ownership, Retry after exhaustion, and Admin trace privacy. Backend lint and types and the frontend production build passed.
+- Both Gemini models returned live tool calls with the Free-tier key. With a simulated primary outage, the real alternate Gemini model completed a synthetic tool exchange. Mobile Chrome verified a live reply from the local preview. The Groq adapter is covered with simulated transport; live Groq requires a Free-plan `GROQ_API_KEY` in the repo-root `.env`.
+
+## Previous checkup preparation and Gemini 503 recovery
 
 - Confirmed Gemini 3.5 Flash-Lite returned HTTP 503. The API now retries once after a short delay when time remains and Gemini has supplied no retry schedule. It retains the existing error if the service remains unavailable.
 - Standalone checkup-preparation questions now direct patients to confirm visit instructions with the clinic. Retrying a previously failed preparation message saves the guidance in the same conversation without duplicating the message or calling Gemini.

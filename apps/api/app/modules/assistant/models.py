@@ -34,6 +34,7 @@ class Run(Identified, Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
+    provider_attempts: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
 
     @property
     def execution_provider(self) -> str:

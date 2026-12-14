@@ -19,6 +19,11 @@ type Run = {
 };
 type RunDetail = Run & {
   approval_status: string | null;
+  provider_attempts?: {
+    provider: string; model: string; outcome: string; fallback: boolean; error_code?: string;
+    http_status?: number | null; latency_ms?: number; input_tokens?: number | null; output_tokens?: number | null;
+    retry_after_seconds?: number;
+  }[];
   tools: { id: string; name: string; status: string; transport?: string | null; created_at: string; latency_ms: number | null }[];
 };
 type Audit = { id: string; action: string; entity_type: string | null; outcome: string; request_id: string | null; created_at: string };
@@ -94,6 +99,26 @@ function RunDetails({ id, revision, refresh }: { id: string; revision: number; r
         {run.approval_status && <div><dt>Approval</dt><dd><Status value={run.approval_status} /></dd></div>}
         {run.error_code && <div><dt>Error</dt><dd>{run.error_code.replaceAll("_", " ")}</dd></div>}
       </dl>
+      {!!run.provider_attempts?.length && <div className="mb-5">
+        <h3 className="mb-2 font-semibold">Model attempts</h3>
+        <ol className="divide-y divide-edge">
+          {run.provider_attempts.map((attempt, index) => <li key={index} className="space-y-1 py-2 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="break-all font-medium">{attempt.provider} · {attempt.model}</span>
+              <Status value={attempt.outcome} />
+              {attempt.fallback && <span className="text-xs font-semibold text-accent-ink">Fallback</span>}
+            </div>
+            <p className="text-xs text-muted">{[
+              attempt.latency_ms == null ? null : latency(attempt.latency_ms),
+              attempt.error_code?.replaceAll("_", " "),
+              attempt.http_status ? `HTTP ${attempt.http_status}` : null,
+              attempt.retry_after_seconds ? `Upstream retry after ${count.format(attempt.retry_after_seconds)} s` : null,
+              attempt.input_tokens != null && attempt.output_tokens != null
+                ? `${displayNumber(attempt.input_tokens)} in / ${displayNumber(attempt.output_tokens)} out tokens` : null,
+            ].filter(Boolean).join(" · ")}</p>
+          </li>)}
+        </ol>
+      </div>}
       <h3 className="mb-2 font-semibold">Tool calls</h3>
       {run.tools.length ? <ul className="divide-y divide-edge">
         {run.tools.map((tool) => <li className="flex flex-wrap items-center gap-2 py-2 text-sm" key={tool.id}>

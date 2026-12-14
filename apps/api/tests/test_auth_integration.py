@@ -356,6 +356,26 @@ async def test_admin_monitoring_redacts_prompts_and_tool_data(auth: AuthHarness)
                 finished_at=now,
                 input_tokens=42,
                 output_tokens=8,
+                provider_attempts=[
+                    {
+                        "provider": "gemini",
+                        "model": "gemini-3.5-flash-lite",
+                        "outcome": "failed",
+                        "fallback": False,
+                        "http_status": 503,
+                        "latency_ms": 20,
+                        "error_code": "provider_unavailable",
+                    },
+                    {
+                        "provider": "groq",
+                        "model": "openai/gpt-oss-20b",
+                        "outcome": "completed",
+                        "fallback": True,
+                        "latency_ms": 50,
+                        "input_tokens": 42,
+                        "output_tokens": 8,
+                    },
+                ],
             )
             db.add(run)
             db.flush()
@@ -376,6 +396,9 @@ async def test_admin_monitoring_redacts_prompts_and_tool_data(auth: AuthHarness)
         assert detail.status_code == 200
         assert detail.json()["latency_ms"] == 1000
         assert detail.json()["tools"][0]["name"] == "list_doctors"
+        attempts = detail.json()["provider_attempts"]
+        assert attempts[0]["http_status"] == 503 and attempts[0]["latency_ms"] == 20
+        assert attempts[1]["provider"] == "groq" and attempts[1]["fallback"]
         assert marker not in detail.text and str(actor_id) not in detail.text
         audit = await client.get(f"{API}/admin/audit-logs")
         assert audit.status_code == 200

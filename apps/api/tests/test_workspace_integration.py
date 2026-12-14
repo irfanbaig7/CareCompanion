@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
@@ -8,6 +9,7 @@ from secrets import token_urlsafe
 from typing import Any
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
 from pydantic import SecretStr
@@ -17,10 +19,10 @@ from sqlalchemy.orm import Session
 from app.core.settings import Settings, load_settings
 from app.db.database import database_engine
 from app.main import create_app
-from app.modules.assistant import worker
+from app.modules.assistant import provider, worker
 from app.modules.assistant.approval_flow import graph
 from app.modules.assistant.coordinator import checkpointer
-from app.modules.assistant.models import Approval
+from app.modules.assistant.models import Approval, Run
 from app.modules.assistant.provider import ProviderError
 from app.modules.assistant.provider import answer as fixture_answer
 from app.modules.assistant.routes import snapshot
@@ -309,7 +311,7 @@ async def test_assistant_retry_reuses_latest_message(
 ) -> None:
     attempts = 0
 
-    def answer(_settings: object, _history: object) -> dict[str, Any]:
+    def answer(_settings: object, _history: object, **_kwargs: Any) -> dict[str, Any]:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
@@ -381,48 +383,84 @@ async def test_assistant_direct_appointment_lookup_is_scoped(
         assert (await other.get(f"runs/{run_id}")).status_code == 404
 
 
-async def test_assistant_recovers_failed_checkup_preparation_without_gemini(
+async def test_assistant_fails_over_between_tool_rounds_without_reexecuting_mcp(
     workspace: Workspace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def unavailable(*_args: Any) -> Any:
-        raise ProviderError("provider_unavailable", "Gemini is temporarily unavailable.")
+    primary = "gemini-3.5-flash-lite"
+    alternate = "gemini-3.6-flash"
+    calls: list[str] = []
 
-    def unexpected(*_args: Any) -> Any:
-        raise AssertionError("Checkup preparation guidance should run locally.")
+    def send(request: httpx.Request) -> httpx.Response:
+        model = request.url.path.split("/")[-1].split(":")[0]
+        calls.append(model)
+        if calls == [primary]:
+            parts = [
+                {
+                    "functionCall": {"name": "list_doctors", "args": {}},
+                    "thoughtSignature": "synthetic-primary-signature",
+                }
+            ]
+        elif model == primary:
+            assert b"synthetic-primary-signature" in request.content
+            return httpx.Response(503, headers={"Retry-After": "15"})
+        else:
+            assert b"synthetic-primary-signature" not in request.content
+            turns = json.loads(request.content)["contents"]
+            assert turns[0]["parts"][0]["text"] == "List the fictional clinic directory."
+            assert b"Results of private hospital tools already executed" in request.content
+            if calls.count(alternate) == 1:
+                parts = [{"functionCall": {"name": "list_doctors", "args": {}}}]
+            else:
+                parts = [{"text": "The fictional directory is ready."}]
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": parts}}]})
+
+    def generated(
+        settings: Settings, history: list[dict[str, Any]], **kwargs: Any
+    ) -> dict[str, Any]:
+        synthetic = settings.model_copy(
+            update={
+                "ai_provider": "gemini",
+                "gemini_model": primary,
+                "gemini_api_key": SecretStr("synthetic-key"),
+                "groq_api_key": None,
+            }
+        )
+        return provider.answer(synthetic, history, **kwargs)
 
     user = workspace.patient
     thread = (await user.change("conversations", {})).json()["id"]
-    prompt = "ok any pre requment for checkup"
-    with monkeypatch.context() as legacy:
-        legacy.setattr(worker, "appointment_preparation", lambda _message: None)
-        legacy.setattr(worker, "answer", unavailable)
-        initial = await user.change(f"conversations/{thread}/runs", {"message": prompt})
-        assert initial.status_code == 202
-    run_id = initial.json()["id"]
-    failed = (await user.get(f"runs/{run_id}")).json()
-    assert failed["status"] == "failed" and failed["retryable"]
+    monkeypatch.setattr(worker, "answer", generated)
+    monkeypatch.setattr(provider, "breaker", provider.CircuitBreaker())
+    with httpx.Client(transport=httpx.MockTransport(send)) as client:
+        monkeypatch.setattr(provider, "model_client", client)
+        queued = await user.change(
+            f"conversations/{thread}/runs", {"message": "List the fictional clinic directory."}
+        )
+    assert queued.status_code == 202
+    run_id = queued.json()["id"]
+    run = (await user.get(f"runs/{run_id}")).json()
+    assert run["status"] == "completed" and run["model"] == alternate
+    assert len(run["tools"]) == 1 and run["tools"][0]["transport"] == "mcp"
+    assert run["tools"][0]["items"] and run["approval"] is None
+    assert calls == [primary, primary, alternate, alternate]
+    with Session(workspace.engine) as db:
+        row = db.get(Run, UUID(run_id))
+        assert row is not None and len(row.provider_attempts) == 4
+        assert row.provider_attempts[1]["http_status"] == 503
+        assert row.provider_attempts[2]["fallback"] is True
+        assert "synthetic-key" not in str(row.provider_attempts)
+    stream = await user.get(f"runs/{run_id}/events")
+    assert "event: completed" in stream.text and "event: error" not in stream.text
 
-    monkeypatch.setattr(worker, "answer", unexpected)
-    monkeypatch.setattr(worker, "coordinator", unexpected)
-    retried = await user.change(f"runs/{run_id}/retry", {})
-    assert retried.status_code == 202
-    recovery_id = retried.json()["id"]
-    run = (await user.get(f"runs/{recovery_id}")).json()
-    assert run["status"] == "completed" and run["provider"] == "local"
-    assert run["tools"] == [] and run["approval"] is None
-    messages = (await user.get(f"conversations/{thread}/messages")).json()
-    assert [message["role"] for message in messages] == ["user", "assistant"]
-    assert messages[0]["content"] == prompt and "Contact the clinic" in messages[1]["content"]
-    events = await user.get(f"runs/{recovery_id}/events")
-    assert "event: completed" in events.text and "event: error" not in events.text
 
-
-async def test_assistant_keeps_mcp_read_results_after_provider_timeout(
+async def test_assistant_keeps_mcp_read_results_when_all_providers_fail(
     workspace: Workspace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def answer(settings: Settings, history: list[dict[str, Any]]) -> dict[str, Any]:
+    def answer(settings: Settings, history: list[dict[str, Any]], **_kwargs: Any) -> dict[str, Any]:
         if "functionResponse" in history[-1]["parts"][0]:
-            raise ProviderError("provider_timeout", "Gemini took too long to respond.")
+            raise ProviderError(
+                "providers_exhausted", "The AI services are temporarily unavailable."
+            )
         return fixture_answer(settings, history)
 
     monkeypatch.setattr(worker, "answer", answer)
@@ -434,16 +472,20 @@ async def test_assistant_keeps_mcp_read_results_after_provider_timeout(
     assert queued.status_code == 202
     run_id = queued.json()["id"]
     run = (await patient.get(f"runs/{run_id}")).json()
-    assert run["status"] == "completed"
-    assert run["error_code"] is None and run["approval"] is None
+    assert run["status"] == "failed" and run["retryable"]
+    assert run["error_code"] == "providers_exhausted" and run["approval"] is None
     tool = run["tools"][0]
     assert tool["transport"] == "mcp" and tool["status"] == "completed"
     assert tool["items"]
     messages = (await patient.get(f"conversations/{thread}/messages")).json()
-    assert [item["role"] for item in messages] == ["user", "assistant"]
-    assert f"Doctor directory: {len(tool['items'])} returned." in messages[-1]["content"]
+    assert [item["role"] for item in messages] == ["user"]
     stream = await patient.get(f"runs/{run_id}/events")
-    assert "event: completed" in stream.text and "event: error" not in stream.text
+    assert "event: error" in stream.text and "event: tool_result" in stream.text
+    monkeypatch.setattr(worker, "answer", fixture_answer)
+    retried = await patient.change(f"runs/{run_id}/retry", {})
+    assert retried.status_code == 202
+    messages = (await patient.get(f"conversations/{thread}/messages")).json()
+    assert [item["role"] for item in messages] == ["user", "assistant"]
 
 
 async def test_notification_lease_recovery_and_cancellation(workspace: Workspace) -> None:

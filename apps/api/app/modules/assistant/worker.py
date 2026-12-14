@@ -1,3 +1,4 @@
+import json
 import re
 from datetime import UTC, datetime
 from time import monotonic
@@ -12,16 +13,14 @@ from sqlalchemy.orm import Session
 from app.core.settings import Settings
 from app.modules.assistant.appointment_reads import (
     appointment_lookup,
-    appointment_preparation,
     appointment_records,
     appointment_reply,
 )
 from app.modules.assistant.approval_flow import change_wait
 from app.modules.assistant.coordinator import coordinator
-from app.modules.assistant.mcp_tools import invoke
+from app.modules.assistant.mcp_tools import TOOLS, invoke
 from app.modules.assistant.models import (
     APPOINTMENT_LOOKUP_MODEL,
-    APPOINTMENT_PREPARATION_MODEL,
     Approval,
     Message,
     Run,
@@ -53,12 +52,7 @@ FALSE_ACTION = re.compile(
     r"|\bhas been (?:booked|cancelled|rescheduled|confirmed)\b",
     re.I,
 )
-READ_RESULT_LABELS = {
-    "list_doctors": "Doctor directory",
-    "find_slots": "Available time slots",
-    "get_my_appointments": "Your appointments",
-}
-READ_TOOLS = set(READ_RESULT_LABELS)
+READ_TOOLS = {"list_doctors", "find_slots", "get_my_appointments"}
 PROPOSAL_TOOLS = {
     "propose_booking",
     "propose_reschedule",
@@ -109,17 +103,33 @@ def finish(
     row.status, row.label, row.finished_at = "completed", "Completed", datetime.now(UTC)
 
 
-def fail(engine: Engine, run_id: UUID, code: str, label: str) -> None:
+def fail(
+    engine: Engine,
+    run_id: UUID,
+    code: str,
+    label: str,
+    attempts: list[dict[str, Any]] | None = None,
+) -> None:
     with Session(engine) as db, db.begin():
         row = db.get(Run, run_id, with_for_update=True)
-        if row is not None and row.status in ("queued", "running"):
+        if row is None:
+            return
+        if attempts:
+            row.provider_attempts = attempts
+        if row.status in ("queued", "running"):
             row.status, row.error_code, row.label = "failed", code, label
             row.finished_at = datetime.now(UTC)
 
 
-def active_actor(db: Session, run_id: UUID) -> tuple[Run, User] | None:
+def active_actor(
+    db: Session, run_id: UUID, *, attempts: list[dict[str, Any]] | None = None
+) -> tuple[Run, User] | None:
     row = db.get(Run, run_id, with_for_update=True)
-    if row is None or row.status != "running":
+    if row is None:
+        return None
+    if attempts:
+        row.provider_attempts = attempts.copy()
+    if row.status != "running":
         return None
     user = db.get(User, row.actor_id)
     if user is None or not user.active or user.role != Role.PATIENT:
@@ -199,6 +209,7 @@ def assemble(prefix: str, reply: str) -> str:
 
 
 def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
+    attempts: list[dict[str, Any]] = []
     try:
         with Session(engine) as db, db.begin():
             row = db.get(Run, run_id, with_for_update=True)
@@ -220,15 +231,18 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
                 finish(db, row, warning)
                 return
             query, actor_id = messages[0].content, row.actor_id
-            preparation = appointment_preparation(query)
-            if preparation is not None:
-                row.model = APPOINTMENT_PREPARATION_MODEL
-                finish(db, row, preparation)
-                return
             history = [
                 {
                     "role": "model" if item.role == "assistant" else "user",
-                    "parts": [{"text": item.content[:1800]}],
+                    "parts": [
+                        {
+                            "text": (
+                                "A private discharge summary was shared in the workspace."
+                                if any("document_id" in citation for citation in item.citations)
+                                else item.content[:1800]
+                            )
+                        }
+                    ],
                 }
                 for item in reversed(messages)
             ]
@@ -300,31 +314,13 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
 
         deadline = monotonic() + 65
         tool_count = 0
-        saved_reads: dict[str, int] = {}
+        saved_reads: dict[tuple[str, str], dict[str, Any]] = {}
         for _ in range(4):
             if monotonic() >= deadline:
-                break
-            try:
-                content = answer(settings, history)
-            except ProviderError as error:
-                if (
-                    not saved_reads
-                    or action_requested
-                    or error.code not in {"provider_timeout", "provider_unavailable"}
-                ):
-                    raise
-                summary = "\n".join(
-                    f"{READ_RESULT_LABELS[name]}: {count} returned."
-                    for name, count in saved_reads.items()
+                raise ProviderError(
+                    "providers_exhausted", "The assistant ran out of time. Retry this message."
                 )
-                reply = f"Hospital lookup results\n\n{summary}\n\nThe AI summary is unavailable."
-                with Session(engine) as db, db.begin():
-                    active = active_actor(db, run_id)
-                    if active is not None:
-                        row, _ = active
-                        finish(db, row, assemble(prefix, reply), citations)
-                        row.label = "Lookup results saved"
-                return
+            content = answer(settings, history, deadline=deadline, attempts=attempts)
             usage = content.pop("_usage", {})
             calls = [
                 part["functionCall"]
@@ -332,10 +328,13 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
                 if isinstance(part, dict) and "functionCall" in part
             ]
             with Session(engine) as db, db.begin():
-                active = active_actor(db, run_id)
+                active = active_actor(db, run_id, attempts=attempts)
                 if active is None:
                     return
-                row, user = active
+                row, _ = active
+                if attempts and attempts[-1]["outcome"] == "completed":
+                    row.provider = attempts[-1]["provider"]
+                    row.model = attempts[-1]["model"]
                 if isinstance(usage, dict):
                     for field, key in (
                         ("input_tokens", "promptTokenCount"),
@@ -365,15 +364,21 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
                 row.label = "Checking hospital records"
             responses: list[dict[str, Any]] = []
             for call in calls:
-                tool_count += 1
-                if tool_count > 5 or monotonic() >= deadline:
-                    raise ProviderError("tool_limit", "The request reached the assistant's limit.")
                 name, arguments = call["name"], call.get("args", {})
                 if name not in READ_TOOLS | PROPOSAL_TOOLS:
                     raise ProviderError(
                         "invalid_tool", "The assistant requested an unsupported operation."
                     )
-                outcome = run_tool(engine, settings, run_id, actor_id, name, arguments)
+                arguments = TOOLS[name].model_validate(arguments).model_dump(mode="json")
+                tool_key = (name, json.dumps(arguments, sort_keys=True))
+                outcome = saved_reads.get(tool_key)
+                if outcome is None:
+                    tool_count += 1
+                    if tool_count > 5 or monotonic() >= deadline:
+                        raise ProviderError(
+                            "tool_limit", "The request reached the assistant's limit."
+                        )
+                    outcome = run_tool(engine, settings, run_id, actor_id, name, arguments)
                 if name in PROPOSAL_TOOLS:
                     with Session(engine) as db, db.begin():
                         active = active_actor(db, run_id)
@@ -389,7 +394,7 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
                                     citations,
                                 )
                     return
-                saved_reads[name] = saved_reads.get(name, 0) + len(outcome["items"])
+                saved_reads[tool_key] = outcome
                 response: dict[str, Any] = {"name": name, "response": {"items": outcome["items"]}}
                 if "id" in call:
                     response["id"] = call["id"]
@@ -397,13 +402,20 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
             history.extend([content, {"role": "user", "parts": responses}])
         raise ProviderError("tool_limit", "The request reached the assistant's action limit.")
     except ProviderError as error:
-        fail(engine, run_id, error.code, error.message)
+        fail(engine, run_id, error.code, error.message, attempts)
     except (AuthError, ValidationError):
         fail(
             engine,
             run_id,
             "invalid_tool_data",
             "That appointment operation was invalid or is no longer available.",
+            attempts,
         )
     except Exception:
-        fail(engine, run_id, "assistant_error", "The assistant could not complete the request.")
+        fail(
+            engine,
+            run_id,
+            "assistant_error",
+            "The assistant could not complete the request.",
+            attempts,
+        )

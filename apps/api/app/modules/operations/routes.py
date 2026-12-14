@@ -194,6 +194,7 @@ def agent_run(run_id: UUID, db: AuthDB, _: Admin) -> dict[str, Any]:
             for row in tool_calls
         ],
         "approval_status": approval,
+        "provider_attempts": run.provider_attempts,
     }
 
 

@@ -47,7 +47,19 @@ Require passing web/API CI and successful `verify-test` and `migrate-demo` runs 
 
 Run **Cloud database → verify-test** on `main`. It applies the hospital and assistant migrations on the isolated Neon test database, checks Upstash, seeds fictional records, and tests portal and confirmed assistant appointments in Chromium. The browser suite uses the explicitly labeled test provider and real database operations.
 
-For live Gemini verification, create a Free-tier API key with billing disabled in [Google AI Studio](https://aistudio.google.com/api-keys). Save it as `GEMINI_API_KEY` under **GitHub → CareCompanion → Settings → Environments → carecompanion-test → Environment secrets**. Run **Cloud database → verify-gemini** on `main`. The default model is `gemini-3.5-flash-lite`. The test uses a fictional scheduling prompt and needs no database or Redis credential. Keep the API key server-side.
+### Assistant models and free quotas
+
+| Order | Model | Free capacity and selection |
+| --- | --- | --- |
+| 1 | Gemini 3.5 Flash-Lite | Stable, function calling, and 1,048,576 input tokens. Uses the project's active Free-tier quota. [Model](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite), [active limits](https://aistudio.google.com/rate-limit) |
+| 2 | Gemini 3.6 Flash | Stable, function calling, and 1,048,576 input tokens. Free standard inference with the same key, subject to the project's active limits. [Model](https://aistudio.google.com/docs/models/gemini-3.6-flash), [pricing](https://aistudio.google.com/docs/pricing#gemini-3.6-flash) |
+| 3 | Groq GPT-OSS 20B | Production model with local function calling and a 131,072-token context. Groq lists base Free-plan limits of 30 RPM, 1,000 RPD, 8,000 TPM, and 200,000 TPD. Check the account limits before relying on those figures. [Model](https://console.groq.com/docs/model/openai/gpt-oss-20b), [free limits](https://console.groq.com/docs/rate-limits#free-plan-limits) |
+
+Model selection was reviewed on 14 December 2026. Gemini 3.1 Flash-Lite has an announced retirement on 7 May 2027. Gemini 3.6 Flash uses the existing Gemini key and has no announced shutdown. OpenRouter's zero-credit allowance is 50 requests per day. Cloudflare Workers AI offers a daily weighted allowance and would require another account credential. The three selected models use two independent providers. [Google model lifecycle](https://aistudio.google.com/docs/deprecations#gemini-3-models), [OpenRouter limits](https://openrouter.ai/pricing), [Cloudflare free allowance](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+
+Both Gemini models use the existing Free-tier `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/api-keys). For Groq, create a key on the Free plan in the [Groq console](https://console.groq.com/keys) and store it as `GROQ_API_KEY` in the repository-root `.env`. Enable Zero Data Retention in [Groq Data Controls](https://console.groq.com/settings/data-controls). Keep billing off for both accounts and use fictional data only. Never commit either key or put it in frontend configuration. [Groq data controls](https://console.groq.com/docs/your-data)
+
+For CI, save `GEMINI_API_KEY` and optionally `GROQ_API_KEY` under **GitHub → CareCompanion → Settings → Environments → carecompanion-test → Environment secrets**. **Cloud database → verify-gemini** on `main` exercises Gemini and synthetic tool exchanges through the failover chain. The real Groq check is skipped without its key. This job needs no database or Redis credentials. Apply the provider-attempt migration through **verify-test** before running this application version against the test database.
 
 ## Hosted smoke checks after deployment approval
 
