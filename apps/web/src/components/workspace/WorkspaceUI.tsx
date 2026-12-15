@@ -1,4 +1,4 @@
-import type { LucideIcon } from "lucide-react";
+import { LoaderCircle, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 export const controlClass = "care-control care-input care-transition px-3 py-2 text-base sm:text-sm";
@@ -55,8 +55,15 @@ export function Failure({ message, retry }: { message: string; retry?: () => voi
   </div>;
 }
 
-export function Loading({ children = "Loading…" }: { children?: ReactNode }) {
-  return <p role="status" className="rounded-xl border border-edge bg-surface-raised p-4 text-sm text-muted">{children}</p>;
+export function Spinner({ className = "size-4" }: { className?: string }) {
+  return <LoaderCircle aria-hidden="true" strokeWidth={2} className={`shrink-0 motion-safe:animate-spin ${className}`} />;
+}
+
+export function Loading({ children = "Loading…", className = "min-h-16 justify-center" }: { children?: ReactNode; className?: string }) {
+  return <div role="status" className={`flex items-center text-accent-ink ${className}`}>
+    <Spinner className="size-5" />
+    <span className="sr-only">{children}</span>
+  </div>;
 }
 
 export function Pagination({ page, limit, total, change }: { page: number; limit: number; total: number; change: (page: number) => void }) {

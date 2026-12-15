@@ -8,7 +8,7 @@ import type { Role } from "../../lib/auth-shared";
 import { workspaceRequest } from "../../lib/workspace-client";
 import { CareSymbol } from "./CareBrand";
 import { linksFor, type Section } from "./navigation";
-import { Failure, primaryClass } from "./WorkspaceUI";
+import { Failure, Loading, primaryClass } from "./WorkspaceUI";
 
 const metrics = new Set<Section>(["appointments", "billing", "support", "doctors", "administration"]);
 const number = new Intl.NumberFormat();
@@ -64,7 +64,7 @@ export function Overview({ role, title }: { role: OperationalRole; title: string
               </span>
               <h3 className="text-xs font-medium wrap-break-word text-secondary sm:text-sm">{title}</h3>
               {value !== undefined && <p className="text-2xl font-medium tracking-tight tabular-nums sm:text-3xl">{number.format(value)}</p>}
-              {counts === undefined && <p className="text-xs text-muted" role="status">Loading count…</p>}
+              {counts === undefined && <Loading className="min-h-8 justify-start">Loading count…</Loading>}
             </Link>;
           })}
         </div>

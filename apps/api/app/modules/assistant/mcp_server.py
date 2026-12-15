@@ -78,6 +78,12 @@ def list_doctors() -> dict[str, Any]:
 
 
 @server.tool()
+def list_specialties() -> dict[str, Any]:
+    """List every specialty with active doctors and the count for each specialty."""
+    return read("list_specialties", {})
+
+
+@server.tool()
 def find_slots(doctor_id: UUID) -> dict[str, Any]:
     """List real available slots for an active doctor."""
     return read("find_slots", {"doctor_id": doctor_id})

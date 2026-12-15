@@ -1,5 +1,24 @@
 # Progress
 
+## Shared loading and chat history
+
+- Replaced loading cards with a shared circular spinner. It respects reduced motion and retains a screen-reader status. Reply dots continue to indicate a sent message awaiting the assistant.
+- The assistant loads messages, approvals, and the latest run together in one authorized request. The open workspace keeps up to 12 recent conversations in memory. For 30 seconds a reopen uses cached history directly. For up to five minutes it can show history while refreshing. Writes invalidate the affected conversation.
+- Reschedule controls fetch doctor and slot options on first open. Doctor, department, and eligible account selectors follow API pagination. Patient search uses a bounded result set with a prompt to narrow broad searches.
+- Frontend lint and production build, backend lint and types, and the isolated cloud integration test for snapshot ownership, history, and booking approval passed. Local preview verified database and Redis readiness.
+- Chrome verified live replies, cache hits without history requests, and stale history during refresh. The mobile checks verified the spinner at 375 px with reduced motion and lazy rescheduling at 390 px with 53 synthetic doctor options across two API pages.
+
+## Full doctor directory in chat
+
+- The doctor lookup returns every active directory entry. Chat displays each name, specialty, and department in a scrollable list attached to the saved reply.
+- Backend integration verified the full directory against the database and kept it in chat history through the booking approval flow. The exact Hinglish follow-up displayed all 53 active doctors in the local Chrome test. The last row was reachable on mobile, and the list remained after reload. Frontend lint and build and backend lint and types passed.
+
+## Care assistant doctor-directory reliability
+
+- The reported Hinglish follow-up hit the MCP deadline while reading the doctor directory. The directory projection now uses one joined SELECT, down from 17 for eight doctors. A separate specialties lookup counts all active doctors by specialty.
+- The MCP RPC deadline now ends before transport shutdown. Read-only hospital tools can recover from a timeout or transport failure through the same authenticated database service. Appointment and support proposals still go through MCP and explicit approval. The existing Retry action can recover the saved message from the reported error.
+- The exact two-message Hinglish exchange passed on mobile Chrome against the local app. The follow-up completed in 16.84 seconds using live MCP specialty data. Seven isolated cloud assistant integration tests passed, covering retry, authorization, RAG routing, safe timeout recovery, and approval handling. Provider and MCP checks passed, including live Gemini and Groq and a regression for slow transport shutdown. Frontend lint and build and backend lint and types passed.
+
 ## Assistant model review and quota handling · 14 December 2026
 
 - Selected Gemini 3.5 Flash-Lite → Gemini 3.6 Flash → Groq GPT-OSS 20B. Both selected Gemini models are stable, accept tool calls on the Free tier, and have no published shutdown date. Gemini 3.1 Flash-Lite remains a legacy configuration option and is scheduled to retire on 7 May 2027. [Model lifecycle](https://aistudio.google.com/docs/deprecations#gemini-3-models), [selection and quotas](CLOUD_SETUP.md#assistant-models-and-free-quotas)

@@ -52,20 +52,63 @@ test("care assistant drafts prompts, sends from the keyboard, and keeps threads 
   await composer.press("Shift+Enter");
   await expect(composer).toHaveValue("What are the hospital visiting hours?\n");
 
-  await composer.fill("helooo");
-  const sent = page.waitForResponse((response) => response.url().endsWith("/runs") && response.request().method() === "POST");
-  await composer.press("Enter");
-  expect((await sent).status()).toBe(202);
   const feed = chat.getByRole("region", { name: "Message feed", exact: true });
   const bubble = feed.getByText("helooo", { exact: true });
-  await expect(bubble).toBeVisible();
-  await expect(feed.getByText("You", { exact: true })).toHaveCount(0);
+  const indicator = feed.getByRole("status").filter({ hasText: "Care assistant is replying" });
+  let releaseSend!: () => void;
+  let releaseReply!: () => void;
+  const sendGate = new Promise<void>((resolve) => { releaseSend = resolve; });
+  const replyGate = new Promise<void>((resolve) => { releaseReply = resolve; });
+  await page.route("**/api/assistant/conversations/*/runs", async (route) => {
+    await sendGate;
+    await route.continue();
+  });
+  await page.route("**/api/assistant/runs/*/events", async (route) => {
+    await replyGate;
+    await route.continue();
+  });
+  try {
+    await composer.fill("helooo");
+    await expect(chat.getByRole("button", { name: "Send message" })).toBeEnabled();
+    const sent = page.waitForResponse((response) => response.url().endsWith("/runs") && response.request().method() === "POST");
+    await composer.press("Enter");
+    await expect(bubble).toBeVisible();
+    await expect(composer).toHaveValue("");
+    await expect(indicator).toHaveCount(0);
+
+    releaseSend();
+    expect((await sent).status()).toBe(202);
+    await expect(bubble).toHaveCount(1);
+    await expect(indicator).toBeVisible();
+
+    const nextDraft = "I would also like to see the full directory.";
+    await composer.fill(nextDraft);
+    await expect(indicator).toHaveCount(0);
+    await expect(feed.getByText(nextDraft, { exact: true })).toHaveCount(0);
+    await expect(chat.getByRole("button", { name: "Stop reply" })).toBeVisible();
+    releaseReply();
+    await expect(feed.getByRole("list", { name: "Conversation messages" }).locator(":scope > li")).toHaveCount(2);
+    await expect(composer).toHaveValue(nextDraft);
+    await composer.clear();
+    await expect(indicator).toHaveCount(0);
+    await expect(feed.getByText("You", { exact: true })).toHaveCount(0);
+  } finally {
+    releaseSend();
+    releaseReply();
+  }
 
   const saved = threads.getByRole("button", { name: "helooo", exact: true });
   await expect(saved).toBeEnabled();
   await saved.click();
   await expect(bubble).toBeVisible();
 
+  const historyReads: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "GET" && /^\/api\/assistant\/conversations\/[^/]+(?:\/messages)?$/.test(path)) {
+      historyReads.push(path);
+    }
+  });
   await threads.getByRole("button", { name: "New conversation", exact: true }).click();
   await expect(chat.getByRole("heading", { name: "How can I help?" })).toBeVisible();
   await expect(bubble).toHaveCount(0);
@@ -77,6 +120,8 @@ test("care assistant drafts prompts, sends from the keyboard, and keeps threads 
   await expect(composer).toHaveCount(0);
   await saved.click();
   await expect(bubble).toBeVisible();
+  await expect(feed.getByRole("status").filter({ hasText: "Loading messages" })).toHaveCount(0);
+  expect(historyReads).toEqual([]);
   await chat.getByRole("button", { name: "Delete conversation", exact: true }).click();
   await chat.getByRole("button", { name: "Confirm deletion", exact: true }).click();
   await expect(saved).toHaveCount(0);

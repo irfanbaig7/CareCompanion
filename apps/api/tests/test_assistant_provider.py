@@ -1,7 +1,11 @@
+import asyncio
 import json
 import os
+from contextlib import asynccontextmanager
 from secrets import token_urlsafe
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
@@ -9,7 +13,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.settings import Settings, load_settings
-from app.modules.assistant import provider
+from app.modules.assistant import mcp_tools, provider
 from app.modules.assistant.appointment_reads import appointment_lookup
 from app.modules.assistant.mcp_tools import exchange, invoke
 from app.modules.assistant.provider import ProviderError, answer
@@ -57,6 +61,42 @@ def test_mcp_scope_fields_are_rejected_before_transport() -> None:
             Settings(_env_file=None), uuid4(), uuid4(), "list_doctors", {"actor_id": str(uuid4())}
         )
     assert failure.value.code == "invalid_tool_data"
+
+
+def test_mcp_transport_timeout_has_recovery_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def timed_out(*_args: Any) -> Any:
+        raise TimeoutError
+
+    monkeypatch.setattr(mcp_tools, "exchange", timed_out)
+    settings = Settings(_env_file=None, jwt_secret=SecretStr(token_urlsafe(48)))
+    with pytest.raises(ProviderError) as failure:
+        invoke(settings, uuid4(), uuid4(), "list_specialties", {})
+    assert failure.value.code == "mcp_timeout"
+
+
+@pytest.mark.anyio
+async def test_mcp_keeps_completed_result_during_transport_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    @asynccontextmanager
+    async def slow_shutdown(*_args: Any, **_kwargs: Any) -> Any:
+        yield None, None
+        await asyncio.sleep(0.04)
+
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.list_tools.return_value = SimpleNamespace(tools=[SimpleNamespace(name="list_doctors")])
+    client.call_tool.return_value = SimpleNamespace(isError=False, structuredContent={"items": []})
+    real_timeout = asyncio.timeout
+    monkeypatch.setattr(mcp_tools, "ClientSession", lambda *_args: client)
+    monkeypatch.setattr(mcp_tools, "stdio_client", slow_shutdown)
+    monkeypatch.setattr(asyncio, "timeout", lambda _seconds: real_timeout(0.02))
+    settings = Settings(
+        _env_file=None,
+        database_url="postgresql://test.example.test/carecompanion_test",
+        jwt_secret=SecretStr(token_urlsafe(48)),
+    )
+    assert await exchange(settings, "synthetic-token", "list_doctors", {}) == {"items": []}
 
 
 @pytest.mark.parametrize(
@@ -390,7 +430,7 @@ def test_live_failover(destination: str, monkeypatch: pytest.MonkeyPatch) -> Non
     ]
     attempts: list[dict[str, Any]] = []
     reply = answer(settings, history, attempts=attempts)
-    assert reply.pop("_source") == destination and attempts[-1]["fallback"]
+    assert reply.pop("_source") == destination and attempts[-1]["fallback"], attempts
     reply["_source"] = destination
     reply.pop("_usage", None)
     call = next(part["functionCall"] for part in reply["parts"] if "functionCall" in part)

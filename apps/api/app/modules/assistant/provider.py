@@ -17,7 +17,11 @@ from app.modules.assistant.provider_history import compatible_history, groq_hist
 
 ID_PARAMETER = {"type": "string", "description": "UUID returned by a previous tool"}
 TRANSIENT_ERRORS = {"provider_error", "provider_unavailable", "provider_timeout", "provider_quota"}
-RETRYABLE_ERRORS = TRANSIENT_ERRORS | {"providers_exhausted"}
+RETRYABLE_ERRORS = TRANSIENT_ERRORS | {
+    "providers_exhausted",
+    "mcp_read_unavailable",
+    "mcp_tool_failed",
+}
 GROQ_MODEL = "openai/gpt-oss-20b"
 
 model_client = httpx.Client(
@@ -38,7 +42,16 @@ def declaration(name: str, description: str, *arguments: str) -> dict[str, Any]:
 
 
 TOOLS = [
-    declaration("list_doctors", "List active doctors and departments."),
+    declaration(
+        "list_doctors",
+        "Show the complete directory of active doctors, including their names, specialties and "
+        "departments. Use this when the patient asks to see doctor names or details.",
+    ),
+    declaration(
+        "list_specialties",
+        "List all specialties with active doctors and their doctor counts. Use this for questions "
+        "about the types or number of specialists at the hospital.",
+    ),
     declaration("find_slots", "List a doctor's available future appointment slots.", "doctor_id"),
     declaration("get_my_appointments", "List the signed-in patient's appointments."),
     declaration(
@@ -70,6 +83,10 @@ TOOLS = [
 SYSTEM = """You are CareCompanion's fictional hospital scheduling assistant.
 Support doctor discovery, availability, appointments, and help navigating the app.
 Use tools for real operational facts. Use only IDs supplied by tools or the user.
+Call list_doctors for requests to see the full directory, doctor names, specialties with names, or
+work details. Use it even after a previous reply about a limited list. The chat displays all rows
+returned by this lookup. Briefly state the returned total and refer to the directory in the chat.
+Use list_specialties for specialty categories or counts when the patient is not asking for names.
 The patient is set by the authenticated account, never by the model or user message.
 Never claim that a booking, change, cancellation, or support ticket happened.
 Each proposal requires separate confirmation.

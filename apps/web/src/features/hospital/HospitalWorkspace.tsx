@@ -4,7 +4,7 @@ import { CalendarDays, ChevronDown, CircleHelp, Receipt, Stethoscope } from "luc
 import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
-import { Avatar, Empty, EmptyState, Failure, Field, Loading, Pagination, Panel, Status, controlClass, ghostClass, primaryClass, secondaryClass } from "../../components/workspace/WorkspaceUI";
+import { Avatar, Empty, EmptyState, Failure, Field, Loading, Pagination, Panel, Spinner, Status, controlClass, ghostClass, primaryClass, secondaryClass } from "../../components/workspace/WorkspaceUI";
 import { isUpcomingAppointment, type Appointment } from "../../lib/appointments";
 import type { UserView } from "../../lib/auth-shared";
 import { useClientReady } from "../../lib/use-client-ready";
@@ -25,21 +25,39 @@ const value = (form: FormData, name: string) => String(form.get(name) ?? "");
 const blankToNull = (form: FormData, name: string) => value(form, name).trim() || null;
 const today = () => new Date().toISOString().slice(0, 10);
 
-function useRemote<T>(path: string, version = 0, keepPrevious = false) {
+function readHospital<T>(path: string, signal: AbortSignal) {
+  return workspaceRequest<T>("hospital", path, { signal });
+}
+
+async function readOptions<T extends { id: string }>(path: string, signal: AbortSignal): Promise<T[]> {
+  const prefix = `${path}${path.includes("?") ? "&" : "?"}limit=50&page=`;
+  const items = new Map<string, T>();
+  for (let page = 1; ; page += 1) {
+    const response = await readHospital<Page<T>>(`${prefix}${page}`, signal);
+    for (const item of response.items) items.set(item.id, item);
+    if (page * response.limit >= response.total || !response.items.length) return [...items.values()];
+  }
+}
+
+function useRemote<T>(path: string, version = 0, keepPrevious = false, read = readHospital<T>) {
   const key = `${path}:${version}`;
   const [snapshot, setSnapshot] = useState<{ key: string; path: string; data?: T; error?: string }>();
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
-    workspaceRequest<T>("hospital", path, { signal: controller.signal }).then((data) => {
+    read(path, controller.signal).then((data) => {
       if (!controller.signal.aborted) setSnapshot({ key, path, data });
     }).catch((error: unknown) => {
       if (!controller.signal.aborted) setSnapshot({ key, path, error: message(error) });
     });
     return () => controller.abort();
-  }, [path, key]);
+  }, [path, key, read]);
   return snapshot?.key === key || (keepPrevious && snapshot?.path === path && snapshot.data)
     ? snapshot : undefined;
+}
+
+function useOptions<T extends { id: string }>(path: string, version = 0) {
+  return useRemote(path, version, false, readOptions<T>);
 }
 
 function Results<T>({ path, version, empty, children }: {
@@ -84,20 +102,21 @@ function ActionForm({ submit, label, children, done, reset = true }: {
     {children}
     {error && <Failure message={error} />}
     {success && <p role="status" className="text-sm text-accent-ink">Saved.</p>}
-    <button type="submit" className={`${primaryClass} w-fit`} disabled={disabled}>{saving ? "Saving…" : label}</button>
+    <button type="submit" className={`${primaryClass} w-fit`} disabled={disabled}>{saving && <Spinner />}{saving ? "Saving…" : label}</button>
   </form>;
 }
 
 function Pick<T extends { id: string }>({ name, path, label, display, version = 0 }: {
   name: string; path: string; label: string; display: (row: T) => string; version?: number;
 }) {
-  const values = useRemote<Page<T>>(`${path}${path.includes("?") ? "&" : "?"}limit=50`, version);
+  const values = useOptions<T>(path, version);
   return <Field label={label}>
-    <select className={controlClass} name={name} required disabled={!values?.data?.items.length}>
+    <select className={controlClass} name={name} required aria-busy={!values}>
       <option value="">{values?.error ?? (values?.data ? `Select ${label.toLowerCase()}` : "Loading…")}</option>
-      {values?.data?.items.map((row) => <option value={row.id} key={row.id}>{display(row)}</option>)}
+      {values?.data?.map((row) => <option value={row.id} key={row.id}>{display(row)}</option>)}
     </select>
-    {values?.data && !values.data.items.length && <span className="text-xs text-muted">No options available.</span>}
+    {!values && <Loading className="justify-start">Loading {label.toLowerCase()} options…</Loading>}
+    {values?.data && !values.data.length && <span className="text-xs text-muted">No options available.</span>}
   </Field>;
 }
 
@@ -108,11 +127,21 @@ function PatientPick({ version }: { version: number }) {
     const timer = window.setTimeout(() => setQuery(input.trim()), 250);
     return () => window.clearTimeout(timer);
   }, [input]);
-  const path = query ? `patients?query=${encodeURIComponent(query)}` : "patients";
+  const path = `patients?limit=50${query ? `&query=${encodeURIComponent(query)}` : ""}`;
+  const results = useRemote<Page<Patient>>(path, version);
+  const searching = input.trim() !== query || !results;
   return <>
     <Field label="Find patient"><input className={controlClass} type="search" value={input}
-      onChange={(event) => setInput(event.target.value)} maxLength={100} /></Field>
-    <Pick<Patient> name="patient_id" path={path} label="Patient" display={(patient) => patient.display_name} version={version} />
+      onChange={(event) => setInput(event.target.value)} maxLength={100} placeholder="Name or patient number" /></Field>
+    <Field label="Patient">
+      <select key={path} className={controlClass} name="patient_id" required aria-busy={searching}>
+        <option value="">Select patient</option>
+        {!searching && results.data?.items.map((patient) => <option value={patient.id} key={patient.id}>{patient.display_name}</option>)}
+      </select>
+      {searching ? <Loading className="justify-start">Looking up patients…</Loading> : results.error ? <Failure message={results.error} /> :
+        results.data?.total === 0 ? <span className="text-xs text-muted">No matching patients.</span> :
+          results.data && results.data.total > results.data.limit && <span className="text-xs text-muted">Search by name or patient number to narrow the results.</span>}
+    </Field>
   </>;
 }
 const personFields = <>
@@ -207,9 +236,9 @@ function Doctors({ user, version, refresh }: { user: UserView; version: number; 
   const [department, setDepartment] = useState("");
   const [page, setPage] = useState(1);
   const [retry, setRetry] = useState(0);
-  const choices = useRemote<Page<Department>>("departments?limit=50", version);
+  const choices = useOptions<Department>("departments", version);
   const directory = useRemote<Page<Doctor>>(`doctors?page=${page}&limit=12${department ? `&department_id=${department}` : ""}`, version + retry);
-  const departments = choices?.data?.items ?? [];
+  const departments = choices?.data ?? [];
   const labels = new Map(departments.map((item) => [item.id, user.role === "patient" ? departmentName(item.name) : item.name]));
   const used = new Map<string, number>();
   for (const item of departments) {
@@ -232,6 +261,7 @@ function Doctors({ user, version, refresh }: { user: UserView; version: number; 
           {directory.data.total} {directory.data.total === 1 ? "doctor" : "doctors"}
         </p>}
       </div>
+      {!choices && <Loading className="mt-2 justify-start">Loading departments…</Loading>}
       {choices?.error && <p className="mt-2 text-sm text-danger-ink">Departments are temporarily unavailable.</p>}
     </Panel>
     {!directory ? <Loading /> : !directory.data ? <Failure message={directory.error ?? "The directory is unavailable."} retry={() => setRetry((value) => value + 1)} />
@@ -245,13 +275,18 @@ function Doctors({ user, version, refresh }: { user: UserView; version: number; 
 
 function Reschedule({ item, user, version, refresh }: { item: Appointment; user: UserView; version: number; refresh: () => void }) {
   const [selected, setSelected] = useState(item.doctor_id);
-  const options = useRemote<Page<Doctor>>("doctors?limit=50", version);
-  return <details className="group space-y-3"><summary className={`care-disclosure ${secondaryClass}`}>Reschedule <ChevronDown className="size-4 shrink-0 group-open:rotate-180" aria-hidden="true" /></summary>
-    <Field label="Doctor"><select className={controlClass} value={selected} onChange={(event) => setSelected(event.target.value)}>
-      <option value={item.doctor_id}>{item.doctor_name}</option>
-      {options?.data?.items.filter((doctor) => doctor.id !== item.doctor_id).map((doctor) => <option key={doctor.id} value={doctor.id}>{doctor.display_name}</option>)}
-    </select></Field>
-    <BookSlot key={selected} doctorId={selected} user={user} version={version} refresh={refresh} appointment={item} />
+  const [visited, setVisited] = useState(false);
+  const options = useOptions<Doctor>(visited ? "doctors" : "", version);
+  return <details className="group space-y-3" onToggle={(event) => { if (event.currentTarget.open) setVisited(true); }}><summary className={`care-disclosure ${secondaryClass}`}>Reschedule <ChevronDown className="size-4 shrink-0 group-open:rotate-180" aria-hidden="true" /></summary>
+    {visited && <>
+      <Field label="Doctor"><select className={controlClass} value={selected} onChange={(event) => setSelected(event.target.value)}>
+        <option value={item.doctor_id}>{item.doctor_name}</option>
+        {options?.data?.filter((doctor) => doctor.id !== item.doctor_id).map((doctor) => <option key={doctor.id} value={doctor.id}>{doctor.display_name}</option>)}
+      </select></Field>
+      {!options && <Loading className="justify-start">Loading doctors…</Loading>}
+      {options?.error && <Failure message={options.error} />}
+      <BookSlot key={selected} doctorId={selected} user={user} version={version} refresh={refresh} appointment={item} />
+    </>}
   </details>;
 }
 
@@ -408,7 +443,7 @@ function Support({ user, version, refresh, selectedTicket }: { user: UserView; v
 }
 
 function Administration({ version, refresh }: { version: number; refresh: () => void }) {
-  const accounts = useRemote<Page<Account>>("admin/users?limit=50", version);
+  const accounts = useOptions<Account>("admin/users", version);
   return <div className="grid gap-5 lg:grid-cols-2">
     <Panel title="Departments">
       <ActionForm label="Add department" done={refresh} submit={(form) => mutation("admin/departments", { name: value(form, "name") })}>
@@ -422,7 +457,9 @@ function Administration({ version, refresh }: { version: number; refresh: () => 
       {personFields}<Field label="Role"><select className={controlClass} name="role"><option value="doctor">Doctor</option><option value="staff">Staff</option></select></Field>
     </ActionForm></Panel>
     <Panel title="Doctor profiles"><ActionForm label="Add doctor profile" done={refresh} submit={(form) => mutation("admin/doctors", { user_id: value(form, "user_id"), department_id: value(form, "department_id"), specialty: value(form, "specialty") })}>
-      <Field label="Doctor account"><select className={controlClass} name="user_id" required><option value="">Select a doctor account</option>{accounts?.data?.items.filter((item) => item.role === "doctor" && item.active).map((item) => <option value={item.id} key={item.id}>{item.display_name}</option>)}</select></Field>
+      <Field label="Doctor account"><select className={controlClass} name="user_id" required aria-busy={!accounts}><option value="">Select a doctor account</option>{accounts?.data?.filter((item) => item.role === "doctor" && item.active).map((item) => <option value={item.id} key={item.id}>{item.display_name}</option>)}</select></Field>
+      {!accounts && <Loading className="justify-start">Loading doctor accounts…</Loading>}
+      {accounts?.error && <Failure message={accounts.error} />}
       <Pick<Department> name="department_id" path="departments" label="Department" display={(item) => item.name} version={version} />
       <Field label="Specialty"><input className={controlClass} name="specialty" maxLength={120} required /></Field>
     </ActionForm></Panel>

@@ -46,7 +46,7 @@ export async function WorkspacePage({ role, requested, search = {} }: {
       content = role === "patient" ? <PatientOverview title={title} /> : <Overview role={role} title={title} />;
       break;
     case "assistant":
-      content = <AssistantWorkspace />;
+      content = <AssistantWorkspace key={user.id} />;
       break;
     case "approvals":
       content = <ApprovalInbox />;

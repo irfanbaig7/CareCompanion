@@ -13,7 +13,7 @@ import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
 from pydantic import SecretStr
-from sqlalchemy import Engine, select, text
+from sqlalchemy import Engine, func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.settings import Settings, load_settings
@@ -28,8 +28,9 @@ from app.modules.assistant.provider import answer as fixture_answer
 from app.modules.assistant.routes import snapshot
 from app.modules.auth.models import LoginSession, Role
 from app.modules.auth.seed import demo_email, seed_demo_accounts
-from app.modules.hospital.models import Slot
+from app.modules.hospital.models import Doctor, Slot
 from app.modules.hospital.seed import seed_hospital
+from app.modules.hospital.services import directory_scope
 from app.modules.operations.jobs import HOSPITAL_TIMEZONE
 from app.modules.operations.models import ReminderJob
 
@@ -222,6 +223,12 @@ async def test_assistant_persists_read_and_requires_owned_idempotent_approval(
     assert response.status_code == 201, response.text
     thread = response.json()["id"]
     assert (await other.get(f"conversations/{thread}/messages")).status_code == 404
+    assert (await other.get(f"conversations/{thread}")).status_code == 404
+    assert (await user.get(f"conversations/{thread}")).json() == {
+        "messages": [],
+        "approvals": [],
+        "run": None,
+    }
     direct = await user.change(
         f"conversations/{thread}/runs", {"message": "fixture tool list_doctors"}
     )
@@ -229,6 +236,14 @@ async def test_assistant_persists_read_and_requires_owned_idempotent_approval(
     read = await user.get(f"runs/{direct.json()['id']}")
     assert read.json()["provider"] == "fixture" and read.json()["tools"][0]["items"]
     assert read.json()["tools"][0]["transport"] == "mcp"
+    doctors = read.json()["tools"][0]["items"]
+    with Session(workspace.engine) as db:
+        expected_ids = {str(doctor.id) for doctor in db.scalars(directory_scope())}
+    assert {doctor["id"] for doctor in doctors} == expected_ids
+    assert all(
+        doctor["display_name"] and doctor["specialty"] and doctor["department"]
+        for doctor in doctors
+    )
     slot = workspace.slots[-1]
     response = await user.change(
         f"conversations/{thread}/runs",
@@ -240,6 +255,15 @@ async def test_assistant_persists_read_and_requires_owned_idempotent_approval(
     assert run.json()["status"] == "completed", run.text
     approval = run.json()["approval"]
     assert approval["status"] == "pending"
+    messages = (await user.get(f"conversations/{thread}/messages")).json()
+    assert [
+        message["doctor_directory"] for message in messages if "doctor_directory" in message
+    ] == [doctors]
+    history = (await user.get(f"conversations/{thread}")).json()
+    assert history["messages"] == messages
+    assert history["run"]["id"] == run_id
+    assert history["run"]["status"] == "completed"
+    assert history["approvals"] == [approval]
     stream = await user.get(f"runs/{run_id}/events")
     assert "event: approval_required" in stream.text and "event: completed" in stream.text
     assert (await user.get("appointments")).json()["total"] == 0
@@ -315,7 +339,7 @@ async def test_assistant_retry_reuses_latest_message(
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            raise ProviderError("provider_unavailable", "Gemini is temporarily unavailable.")
+            raise ProviderError("mcp_tool_failed", "The hospital request could not complete.")
         return {"role": "model", "parts": [{"text": "Hello from the scheduling assistant."}]}
 
     monkeypatch.setattr(worker, "answer", answer)
@@ -486,6 +510,53 @@ async def test_assistant_keeps_mcp_read_results_when_all_providers_fail(
     assert retried.status_code == 202
     messages = (await patient.get(f"conversations/{thread}/messages")).json()
     assert [item["role"] for item in messages] == ["user", "assistant"]
+
+
+async def test_assistant_recovers_specialties_lookup_without_replaying_proposals(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def timed_out(
+        _settings: Settings, _actor_id: UUID, _run_id: UUID, name: str, _arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        calls.append(name)
+        raise ProviderError("mcp_timeout", "The hospital lookup took too long to complete.")
+
+    monkeypatch.setattr(worker, "invoke", timed_out)
+    patient = workspace.patient
+    thread = (await patient.change("conversations", {})).json()["id"]
+    queued = await patient.change(
+        f"conversations/{thread}/runs", {"message": "fixture tool list_specialties"}
+    )
+    assert queued.status_code == 202
+    run_id = queued.json()["id"]
+    run = (await patient.get(f"runs/{run_id}")).json()
+    assert run["status"] == "completed" and run["approval"] is None
+    assert len(run["tools"]) == 1
+    tool = run["tools"][0]
+    assert tool["name"] == "list_specialties" and tool["transport"] == "local"
+    with Session(workspace.engine) as db:
+        doctor_count, specialties_count = db.execute(
+            directory_scope().with_only_columns(
+                func.count(), func.count(Doctor.specialty.distinct())
+            )
+        ).one()
+    assert len(tool["items"]) == specialties_count
+    assert sum(item["doctor_count"] for item in tool["items"]) == doctor_count
+    stream = await patient.get(f"runs/{run_id}/events")
+    assert "event: completed" in stream.text and "event: error" not in stream.text
+    assert (await workspace.other.get(f"runs/{run_id}")).status_code == 404
+
+    queued = await patient.change(
+        f"conversations/{thread}/runs",
+        {"message": f'fixture tool propose_booking {{"slot_id": "{workspace.slots[0]}"}}'},
+    )
+    assert queued.status_code == 202
+    failed = (await patient.get(f"runs/{queued.json()['id']}")).json()
+    assert failed["status"] == "failed" and failed["error_code"] == "mcp_timeout"
+    assert failed["approval"] is None and failed["tools"][0]["transport"] == "mcp"
+    assert calls == ["list_specialties", "propose_booking"]
 
 
 async def test_notification_lease_recovery_and_cancellation(workspace: Workspace) -> None:

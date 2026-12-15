@@ -6,13 +6,14 @@ from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.modules.assistant.appointment_reads import appointment_records
 from app.modules.assistant.models import Approval
 from app.modules.auth.errors import AuthError
 from app.modules.auth.models import User
-from app.modules.hospital.models import Appointment, Doctor, Slot, Ticket, TicketEvent
+from app.modules.hospital.models import Appointment, Department, Doctor, Slot, Ticket, TicketEvent
 from app.modules.hospital.routes import appointment_view, doctor_view, slot_view
 from app.modules.hospital.services import (
     book,
@@ -56,7 +57,28 @@ class TicketProposal(ToolInput):
 def read_tool(db: Session, user: User, name: str, args: dict[str, Any]) -> list[dict[str, Any]]:
     if name == "list_doctors":
         ToolInput.model_validate(args)
-        return [doctor_view(db, row) for row in db.scalars(directory_scope().limit(8))]
+        directory_query = (
+            directory_scope()
+            .with_only_columns(
+                Doctor.id,
+                Doctor.department_id,
+                Doctor.specialty,
+                Doctor.active,
+                User.display_name,
+                Department.name.label("department"),
+            )
+            .order_by(User.display_name, Doctor.id)
+        )
+        return [dict(row) for row in db.execute(directory_query).mappings()]
+    if name == "list_specialties":
+        ToolInput.model_validate(args)
+        specialties_query = (
+            directory_scope()
+            .with_only_columns(Doctor.specialty, func.count(Doctor.id).label("doctor_count"))
+            .group_by(Doctor.specialty)
+            .order_by(Doctor.specialty)
+        )
+        return [dict(row) for row in db.execute(specialties_query).mappings()]
     if name == "find_slots":
         doctor = DoctorInput.model_validate(args).doctor_id
         if db.scalar(directory_scope().where(Doctor.id == doctor)) is None:

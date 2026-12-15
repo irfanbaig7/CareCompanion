@@ -13,7 +13,7 @@ const routes = {
     DELETE: pattern(`doctor/slots/${id}`),
   },
   assistant: {
-    GET: pattern(`(?:conversations(?:/${id}/messages)?|runs/${id}(?:/events)?|approvals(?:/${id})?)`),
+    GET: pattern(`(?:conversations(?:/${id}(?:/messages)?)?|runs/${id}(?:/events)?|approvals(?:/${id})?)`),
     POST: pattern(`(?:conversations(?:/${id}/runs)?|runs/${id}/(?:cancel|retry)|approvals/${id}/(?:approve|reject))`),
     PATCH: pattern("(?!)"),
     DELETE: pattern(`conversations/${id}`),

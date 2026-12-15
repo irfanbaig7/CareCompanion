@@ -6,7 +6,7 @@ import { useState, type FormEvent } from "react";
 import { authenticate } from "../../lib/auth-client";
 import { dashboardPath } from "../../lib/auth-shared";
 import { useClientReady } from "../../lib/use-client-ready";
-import { controlClass, primaryClass } from "../workspace/WorkspaceUI";
+import { Spinner, controlClass, primaryClass } from "../workspace/WorkspaceUI";
 
 const inputStyle = `mt-2 block ${controlClass}`;
 
@@ -58,6 +58,7 @@ export function AuthForm({ mode, expired = false }: { mode: "login" | "register"
         </label>
         {message && <p role="alert" className="rounded-lg bg-danger-wash px-3 py-2 text-sm text-danger-ink">{message}</p>}
         <button type="submit" disabled={disabled} className={`w-full ${primaryClass}`}>
+          {busy && <Spinner />}
           {busy ? (registration ? "Creating account…" : "Signing in…") : (registration ? "Create account" : "Sign in")}
         </button>
       </form>

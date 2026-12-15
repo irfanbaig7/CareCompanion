@@ -80,20 +80,22 @@ export function PatientOverview({ title }: { title: string }) {
       <div className="grid gap-3 md:grid-cols-3">
         <Link href={`${base}/appointments`} className="care-record spatial-tile care-transition grid content-start gap-2 p-4">
           <h2 className="flex items-center gap-2 text-sm font-medium text-secondary"><CalendarDays className="size-4 shrink-0 text-accent-ink" aria-hidden="true" />Next appointment</h2>
-          {visits?.next ? <><p className="font-semibold wrap-anywhere">{visits.next.doctor_name}</p><p className="text-sm text-muted">{dateTime(visits.next.starts_at)}</p></>
-            : <p className="text-sm leading-relaxed text-muted">{!visits ? "Checking visits…" : visits.error ? "Visit details unavailable" : "No upcoming visit"}</p>}
+          {!visits ? <Loading className="min-h-8 justify-start">Loading visits…</Loading>
+            : visits.next ? <><p className="font-semibold wrap-anywhere">{visits.next.doctor_name}</p><p className="text-sm text-muted">{dateTime(visits.next.starts_at)}</p></>
+            : <p className="text-sm leading-relaxed text-muted">{visits.error ? "Visit details unavailable" : "No upcoming visit"}</p>}
         </Link>
         <Link href={`${base}/approvals`} className="care-record spatial-tile care-transition grid content-start gap-2 p-4">
           <h2 className="flex items-center gap-2 text-sm font-medium text-secondary"><ClipboardCheck className="size-4 shrink-0 text-accent-ink" aria-hidden="true" />Pending approvals</h2>
-          {pending ? <p className="font-semibold">{pending} awaiting your decision</p> : <p className="text-sm leading-relaxed text-muted">
-            {pending === 0 ? "Nothing needs your review" : approvals?.error ? "Approvals unavailable" : "Checking approvals…"}
-          </p>}
+          {!approvals ? <Loading className="min-h-8 justify-start">Loading approvals…</Loading>
+            : pending ? <p className="font-semibold">{pending} awaiting your decision</p>
+            : <p className="text-sm leading-relaxed text-muted">{approvals.error ? "Approvals unavailable" : "Nothing needs your review"}</p>}
         </Link>
         <Link href={`${base}/${recentVisit ? "appointments" : "approvals"}`} className="care-record spatial-tile care-transition grid content-start gap-2 p-4">
           <h2 className="flex items-center gap-2 text-sm font-medium text-secondary"><Activity className="size-4 shrink-0 text-accent-ink" aria-hidden="true" />Recent status</h2>
           {recent ? <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
             {recentVisit ? "Appointment" : "Assistant action"} <Status value={recent.status} />
-          </div> : <p className="text-sm leading-relaxed text-muted">{!visits || !approvals ? "Checking activity…" : error ? "Activity unavailable" : "No recent visit or approval updates"}</p>}
+          </div> : !visits || !approvals ? <Loading className="min-h-8 justify-start">Loading activity…</Loading>
+            : <p className="text-sm leading-relaxed text-muted">{error ? "Activity unavailable" : "No recent visit or approval updates"}</p>}
         </Link>
       </div>
     </section>

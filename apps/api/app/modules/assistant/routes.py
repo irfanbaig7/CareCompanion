@@ -12,7 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import Engine, func, select, text, update
+from sqlalchemy import Engine, Select, func, select, text, update
 from sqlalchemy.orm import Session
 
 from app.core.settings import Settings
@@ -87,10 +87,16 @@ def approval_view(row: Approval) -> dict[str, Any]:
     return result
 
 
-def run_view(db: Session, row: Run) -> dict[str, Any]:
+def run_view(
+    db: Session, row: Run, *, known_approvals: dict[UUID, Approval] | None = None
+) -> dict[str, Any]:
     result = view(row, "id", "conversation_id", "status", "model", "label", "error_code")
     result["provider"] = row.execution_provider
-    approval = db.scalar(select(Approval).where(Approval.run_id == row.id))
+    approval = (
+        db.scalar(select(Approval).where(Approval.run_id == row.id))
+        if known_approvals is None
+        else known_approvals.get(row.id)
+    )
     results = db.scalars(
         select(ToolCall).where(ToolCall.run_id == row.id).order_by(ToolCall.created_at, ToolCall.id)
     )
@@ -180,18 +186,65 @@ def delete_conversation(
     return Response(status_code=204)
 
 
+def conversation_history(conversation_id: UUID) -> Select[tuple[Message, list[dict[str, Any]]]]:
+    directory = (
+        select(ToolCall.items)
+        .where(
+            ToolCall.run_id == Message.run_id,
+            Message.role == "assistant",
+            ToolCall.name == "list_doctors",
+            ToolCall.status == "completed",
+        )
+        .order_by(ToolCall.created_at.desc(), ToolCall.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    return (
+        select(Message, directory)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(Message.created_at.desc(), Message.id.desc())
+        .limit(100)
+    )
+
+
+def conversation_message(item: Message, doctors: list[dict[str, Any]] | None) -> dict[str, Any]:
+    return message_view(item) | ({"doctor_directory": doctors} if doctors is not None else {})
+
+
 @router.get("/conversations/{conversation_id}/messages")
 def messages(conversation_id: UUID, db: AuthDB, actor: CurrentActor) -> list[dict[str, Any]]:
     row = find_conversation(db, actor.user, conversation_id)
-    items = list(
-        db.scalars(
-            select(Message)
-            .where(Message.conversation_id == row.id)
-            .order_by(Message.created_at.desc(), Message.id.desc())
-            .limit(100)
+    items = db.execute(conversation_history(row.id)).all()
+    return [conversation_message(item, doctors) for item, doctors in reversed(items)]
+
+
+@router.get("/conversations/{conversation_id}")
+def conversation_snapshot(conversation_id: UUID, db: AuthDB, actor: CurrentActor) -> dict[str, Any]:
+    row = find_conversation(db, actor.user, conversation_id)
+    items = db.execute(
+        conversation_history(row.id).add_columns(Run).join(Run, Run.id == Message.run_id)
+    ).all()
+    if not items:
+        return {"messages": [], "approvals": [], "run": None}
+    approvals = {
+        approval.run_id: approval
+        for approval in db.scalars(
+            select(Approval)
+            .where(
+                Approval.actor_id == actor.user.id,
+                Approval.run_id.in_({run.id for _, _, run in items}),
+            )
+            .order_by(Approval.created_at.desc())
         )
-    )
-    return [message_view(item) for item in reversed(items)]
+    }
+    latest = run_view(db, items[0][2], known_approvals=approvals)
+    if items[0][1] is not None:
+        latest["tools"] = [tool for tool in latest["tools"] if tool["name"] != "list_doctors"]
+    return {
+        "messages": [conversation_message(item, doctors) for item, doctors, _ in reversed(items)],
+        "approvals": [approval_view(approval) for approval in approvals.values()],
+        "run": latest,
+    }
 
 
 def queue_run(

@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 from datetime import UTC, datetime
 from time import monotonic
@@ -8,9 +9,11 @@ from uuid import UUID
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 from sqlalchemy import Engine, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.settings import Settings
+from app.modules.assistant.actions import read_tool
 from app.modules.assistant.appointment_reads import (
     appointment_lookup,
     appointment_records,
@@ -18,7 +21,7 @@ from app.modules.assistant.appointment_reads import (
 )
 from app.modules.assistant.approval_flow import change_wait
 from app.modules.assistant.coordinator import coordinator
-from app.modules.assistant.mcp_tools import TOOLS, invoke
+from app.modules.assistant.mcp_tools import READ_RECOVERY_ERRORS, READ_TOOLS, TOOLS, invoke
 from app.modules.assistant.models import (
     APPOINTMENT_LOOKUP_MODEL,
     Approval,
@@ -52,7 +55,7 @@ FALSE_ACTION = re.compile(
     r"|\bhas been (?:booked|cancelled|rescheduled|confirmed)\b",
     re.I,
 )
-READ_TOOLS = {"list_doctors", "find_slots", "get_my_appointments"}
+logger = logging.getLogger(__name__)
 PROPOSAL_TOOLS = {
     "propose_booking",
     "propose_reschedule",
@@ -179,13 +182,21 @@ def run_tool(
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
     started = monotonic()
+    transport = "mcp"
     try:
-        result = invoke(settings, actor_id, run_id, name, arguments)
+        try:
+            result = invoke(settings, actor_id, run_id, name, arguments)
+        except ProviderError as error:
+            if name not in READ_TOOLS or error.code not in READ_RECOVERY_ERRORS:
+                raise
+            logger.warning("Recovering hospital lookup %s after %s", name, error.code)
+            transport = "local"
+            result = recover_read(engine, run_id, actor_id, name, arguments)
     except ProviderError:
         with Session(engine) as db, db.begin():
             row = db.get(Run, run_id)
             if row is not None:
-                record_tool(db, row, name, "failed", started, [])
+                record_tool(db, row, name, "failed", started, [], transport=transport)
         raise
     proposal = result.get("proposal_id")
     if proposal:
@@ -200,12 +211,44 @@ def run_tool(
                 "proposed" if proposal else "completed",
                 started,
                 result.get("items", []),
+                transport=transport,
             )
     return result
 
 
+def recover_read(
+    engine: Engine, run_id: UUID, actor_id: UUID, name: str, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    try:
+        with Session(engine) as db, db.begin():
+            active = active_actor(db, run_id)
+            if active is None or active[1].id != actor_id:
+                raise ProviderError("mcp_tool_denied", "This hospital lookup is unavailable.")
+            return {"items": jsonable_encoder(read_tool(db, active[1], name, arguments))}
+    except SQLAlchemyError:
+        raise ProviderError(
+            "mcp_read_unavailable", "The hospital directory or records are temporarily unavailable."
+        ) from None
+
+
 def assemble(prefix: str, reply: str) -> str:
     return "\n\n".join(part for part in (prefix, reply) if part)[:5000]
+
+
+def model_read_result(name: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+    if name != "list_doctors":
+        return {"items": items}
+
+    # The chat renders the complete result directly. Bound the copy sent through the model.
+    context_items = []
+    remaining = 12_000
+    for item in items:
+        doctor = {field: item[field] for field in ("id", "display_name", "specialty", "department")}
+        remaining -= len(json.dumps(doctor)) + 2
+        if remaining < 0:
+            break
+        context_items.append(doctor)
+    return {"items": context_items, "total_doctors": len(items), "complete_directory_in_chat": True}
 
 
 def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
@@ -395,7 +438,10 @@ def process_run(engine: Engine, settings: Settings, run_id: UUID) -> None:
                                 )
                     return
                 saved_reads[tool_key] = outcome
-                response: dict[str, Any] = {"name": name, "response": {"items": outcome["items"]}}
+                response: dict[str, Any] = {
+                    "name": name,
+                    "response": model_read_result(name, outcome["items"]),
+                }
                 if "id" in call:
                     response["id"] = call["id"]
                 responses.append({"functionResponse": response})

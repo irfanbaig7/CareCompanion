@@ -23,6 +23,8 @@ from app.modules.assistant.actions import (
 from app.modules.assistant.provider import ProviderError
 
 AUDIENCE = "carecompanion-private-mcp"
+READ_TOOLS = {"list_doctors", "list_specialties", "find_slots", "get_my_appointments"}
+READ_RECOVERY_ERRORS = {"mcp_timeout", "mcp_transport_failed"}
 
 
 class PolicySearchInput(ToolInput):
@@ -31,6 +33,7 @@ class PolicySearchInput(ToolInput):
 
 TOOLS: dict[str, type[BaseModel]] = {
     "list_doctors": ToolInput,
+    "list_specialties": ToolInput,
     "find_slots": DoctorInput,
     "get_my_appointments": ToolInput,
     "search_policies": PolicySearchInput,
@@ -84,16 +87,26 @@ async def exchange(
         env=environment,
         cwd=Path(__file__).resolve().parents[3],
     )
+    outcome = None
+    timed_out = False
     with open(os.devnull, "w", encoding="utf-8") as quiet:
-        async with asyncio.timeout(18), stdio_client(command, errlog=quiet) as (receive, send):
+        async with stdio_client(command, errlog=quiet) as (receive, send):
             async with ClientSession(receive, send) as client:
-                await client.initialize()
-                discovered = {tool.name for tool in (await client.list_tools()).tools}
-                outcome = await client.call_tool(name, arguments) if name in discovered else None
+                try:
+                    # Let the transport shut down independently of the RPC deadline.
+                    async with asyncio.timeout(18):
+                        await client.initialize()
+                        discovered = {tool.name for tool in (await client.list_tools()).tools}
+                        if name in discovered:
+                            outcome = await client.call_tool(name, arguments)
+                except TimeoutError:
+                    timed_out = True
+    if timed_out:
+        raise TimeoutError
     if outcome is None:
         raise ProviderError("mcp_tool_denied", "This private tool is unavailable.")
     if outcome.isError or not isinstance(outcome.structuredContent, dict):
-        raise ProviderError("mcp_tool_failed", "The private tool could not complete.")
+        raise ProviderError("mcp_tool_failed", "The hospital request could not complete.")
     return outcome.structuredContent
 
 
@@ -112,5 +125,11 @@ def invoke(
         )
     except ProviderError:
         raise
+    except TimeoutError:
+        raise ProviderError(
+            "mcp_timeout", "The hospital lookup took too long to complete."
+        ) from None
     except Exception:
-        raise ProviderError("mcp_tool_failed", "The private tool could not complete.") from None
+        raise ProviderError(
+            "mcp_transport_failed", "The hospital tools are temporarily unavailable."
+        ) from None

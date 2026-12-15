@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 
 import { authenticate, AuthRequestError } from "../../lib/auth-client";
 import { dashboardPath, type UserView } from "../../lib/auth-shared";
-import { primaryClass } from "../workspace/WorkspaceUI";
+import { Loading, primaryClass } from "../workspace/WorkspaceUI";
 
 let inFlight: Promise<UserView> | null = null;
 
@@ -33,7 +33,7 @@ export function SessionRestore() {
     return () => { active = false; };
   }, [retry]);
 
-  if (!error) return <p role="status" className="mt-4 text-sm text-muted">Renewing your session…</p>;
+  if (!error) return <Loading>Renewing your session…</Loading>;
 
   return (
     <div className="mt-4 space-y-4 text-sm">
